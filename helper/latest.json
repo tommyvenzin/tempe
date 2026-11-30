@@ -1,8 +1,8 @@
 {
-  "version": "2.9.22",
-  "name": "2.9.22 - Buffalo Fill updates itself",
-  "zip": "Tempe-COSTAR-Helper-v2.9.22.zip",
-  "sha256": "24de2de1e229d72cc9cc9bf2afec1a1d95953057443327730f781c1f02e247df",
-  "size": 1564151,
-  "notes": "Tempe Buffalo Fill 1.0.4 updates itself from the helper: about once a minute while Chrome is open (no Buffalo page needed), when Chrome starts and when its button is opened, never in the middle of a fill. If a reload doesn't take it tries again 10 minutes later (3 times in all); if it still can't update itself its button shows a red ! and the helper's Fill line says what to click. After updating the helper, 1.0.3 updates itself to 1.0.4 once a Create Consignment page shows in Chrome (no click needed), or click Reload on it in chrome://extensions. Keep Developer mode on in chrome://extensions. Nothing is saved in Buffalo or changed in COSTAR. Not yet tried on the RDP PC. Update the RDP helper (and the desk PC, to keep them the same)."
+  "version": "2.9.23",
+  "name": "2.9.23 - Invoice batch test",
+  "zip": "Tempe-COSTAR-Helper-v2.9.23.zip",
+  "sha256": "a22b7adbeabd4aea621b74dc9ab94fb9eb8f25f9b59f172216def82434832ce9",
+  "size": 1921479,
+  "notes": "New on the invoice card: Start invoice batch test. It counts the invoices in COSTAR's Invoice list first (the branch and filters it shows; more than 300 is refused) and asks before it starts. Then, one invoice at a time, it reads the invoice, fills a Buffalo Create Consignment page, reads Buffalo's values back and compares them, closes the invoice like its X button, then resets the page. It never presses Save in Buffalo (Tempe Buffalo Fill 1.0.5 refuses a save on a page the batch filled) and changes nothing in COSTAR on purpose, but closing an untouched invoice hasn't been tried on the live COSTAR: after the first run, check one closed invoice's History. Results go to report.txt and results.jsonl in the batch folder, and Save diagnostics includes them (with customer details). While it runs, don't type, click or turn the mouse wheel anywhere (the helper too) except its Pause and Stop, which you click with the mouse (Pause from the keyboard counts as someone at the PC and leaves that invoice open), and don't move the mouse while COSTAR is opening an invoice. Press Pause only once an invoice shows; if it was reading, keep your hands off and rest the mouse for a few seconds while COSTAR comes back in front by itself, and don't click on it. An invoice it leaves open (it says which): close it yourself without saving. Never press Yes or Save in a COSTAR question it leaves on screen: press Cancel (or No if there is no Cancel). eBay and online orders wait while it runs: press Repair Order in COSTAR afterwards. Not yet tried on the live COSTAR or Buffalo: try it on a few invoices first. Update the RDP helper (and the desk PC, to keep them the same)."
 }
