@@ -1,8 +1,8 @@
 {
-  "version": "2.9.25",
-  "name": "2.9.25 - Batch runs through",
-  "zip": "Tempe-COSTAR-Helper-v2.9.25.zip",
-  "sha256": "6360e0808d9502ed72bc4ef784261cf5ab98800b72c81e8d58486326e09e1592",
-  "size": 1964048,
-  "notes": "The invoice batch test now runs to the end. A problem with one invoice becomes that invoice's result (with its reason) and the batch goes on with the next one; invoices it had to leave open are listed at the end. When COSTAR is asking something on screen, Chrome's page isn't ready, or someone is using the PC, it waits and carries on by itself once that clears. Only Stop, or a safety stop (a consignment saved in that Chrome, or its results can't be written), ends it. The quiet time before it acts is now 1 second (was 2 minutes), and a sold invoice that opens with an extra hidden COSTAR window no longer stops it. Still a dry run: it never saves in Buffalo, never sells or changes an invoice, and never answers COSTAR beyond the OKs it already used. Nobody should book consignments in that Chrome during the run. As in 2.9.24: pause eBay orders and online orders for COSTAR Sydney, keep COSTAR Sydney on its Invoice list for the run, then press Repair Order and resume them. Not yet tried on the live COSTAR or Buffalo: watch the first few invoices. Update the RDP helper (and the desk PC, to keep them the same)."
+  "version": "2.9.26",
+  "name": "2.9.26 - eBay removed",
+  "zip": "Tempe-COSTAR-Helper-v2.9.26.zip",
+  "sha256": "1ec8d72108eb45f2679eaa8d76bb2855eb4136a42125339d3d9b36833cedff55",
+  "size": 1918806,
+  "notes": "eBay is removed from the helper: Ebay-auto enters every eBay order, with its own receiver and worker. Both the desk and the RDP window lose their eBay orders tab; the desk no longer takes eBay orders (an old RDP helper asking for eBay work is told to wait). Nothing changes in Ebay-auto, Chrome or the 404 extension, and phone jobs, online orders, Repair Orders, Order Check, Wholesale, the Invoice tab and the batch test (2.9.25) work as before. eBay data already saved on the PCs is left where it is. Update the desk PC and the RDP PC (Update now on each); finish anything still showing on the desk's eBay tab first."
 }
