@@ -1,8 +1,8 @@
 {
-  "version": "2.9.26",
-  "name": "2.9.26 - eBay removed",
-  "zip": "Tempe-COSTAR-Helper-v2.9.26.zip",
-  "sha256": "1ec8d72108eb45f2679eaa8d76bb2855eb4136a42125339d3d9b36833cedff55",
-  "size": 1918806,
-  "notes": "eBay is removed from the helper: Ebay-auto enters every eBay order, with its own receiver and worker. Both the desk and the RDP window lose their eBay orders tab; the desk no longer takes eBay orders (an old RDP helper asking for eBay work is told to wait). Nothing changes in Ebay-auto, Chrome or the 404 extension, and phone jobs, online orders, Repair Orders, Order Check, Wholesale, the Invoice tab and the batch test (2.9.25) work as before. eBay data already saved on the PCs is left where it is. Update the desk PC and the RDP PC (Update now on each); finish anything still showing on the desk's eBay tab first."
+    "version":  "2.9.27",
+    "name":  "2.9.27 - Batch reads invoices",
+    "zip":  "Tempe-COSTAR-Helper-v2.9.27.zip",
+    "sha256":  "0bbb415327b122cb4268786909c5703c84caf6be022217d9088de3471268955d",
+    "size":  1930597,
+    "notes":  "The invoice batch waits for a stable screen after Notes before reading. Presentation-only changes can settle and retry without ignoring changes to invoice values. Gone/reused invoice-window references no longer spoil later opens; a new invoice\u0027s owned Notes can be handled safely when another retained invoice changes. A shared COSTAR window problem keeps the same invoice queued and waits instead of failing the rest. Dry run only: no Save, submit, book, print, sell or Accept Invoices. Buffalo Fill stays 1.0.5. Update both RDP and desk helpers after approval. No live COSTAR/Buffalo verification is claimed; try a few invoices first, inspect diagnostics and check a closed invoice\u0027s History."
 }
