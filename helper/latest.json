@@ -1,8 +1,8 @@
 {
-    "version":  "2.9.28",
-    "name":  "2.9.28 - Invoice batch fixes",
-    "zip":  "Tempe-COSTAR-Helper-v2.9.28.zip",
-    "sha256":  "abfce0f1176199982d73aea7dcbf6808b71c22135c8b52fd4c969d66ba85cd35",
-    "size":  1941542,
-    "notes":  "The Invoice tab is compact, with long guidance behind Help. The batch skips current Status=Invoiced entries before opening and continues with unsold invoices. Buffalo verification accepts confirmed missing optional display labels while still checking actual fields, IDs and items. Screen stability ignores only the identified clipped line-detail toggle and Notes indicator; actual data changes remain protected. Dry run only. Buffalo Fill stays 1.0.5. Update both RDP and desk helpers after approval; try a small batch and inspect diagnostics and History."
+    "version":  "2.9.29",
+    "name":  "2.9.29 - Faster invoice batch",
+    "zip":  "Tempe-COSTAR-Helper-v2.9.29.zip",
+    "sha256":  "e1ed2277d5d60556c5133eb02c334ba21e51b7b5d08d2fa1f38177ce6a512db2",
+    "size":  1693023,
+    "notes":  "2.9.29 - Faster invoice batch\nThe batch continues when Accept Invoices stays hidden after closing an invoice. It checks the same list controls, scans all invoice numbers and reads the current invoice row twice, instead of rereading all columns of every row. List readiness polls every 250 ms. Existing invoice stability, sold-status, Buffalo read-back, input and close checks remain. Buffalo Fill stays 1.0.5."
 }
