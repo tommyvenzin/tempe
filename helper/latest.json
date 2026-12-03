@@ -1,8 +1,8 @@
 {
-    "version":  "2.9.29",
-    "name":  "2.9.29 - Faster invoice batch",
-    "zip":  "Tempe-COSTAR-Helper-v2.9.29.zip",
-    "sha256":  "e1ed2277d5d60556c5133eb02c334ba21e51b7b5d08d2fa1f38177ce6a512db2",
-    "size":  1693023,
-    "notes":  "2.9.29 - Faster invoice batch\nThe batch continues when Accept Invoices stays hidden after closing an invoice. It checks the same list controls, scans all invoice numbers and reads the current invoice row twice, instead of rereading all columns of every row. List readiness polls every 250 ms. Existing invoice stability, sold-status, Buffalo read-back, input and close checks remain. Buffalo Fill stays 1.0.5."
+    "version":  "2.9.30",
+    "name":  "2.9.30 - Faster invoice batch",
+    "zip":  "Tempe-COSTAR-Helper-v2.9.30.zip",
+    "sha256":  "96d19c508f9b84fb10bbfb048403c58c3abcd7583f1f1a8800a0f3ec5e762328",
+    "size":  1696786,
+    "notes":  "2.9.30 - Faster invoice batch\nRecognises newly opened Invoice History as already accepted: records a skip, closes that window and continues without filling Buffalo. Missing invoices skip without being counted as failures. Notes and Point-of-sale Memo OK handling works when retained invoices hide and the next notice is delayed. Faster number scans, current row positions and one verified post-close row check remove repeated work while retaining identity, duplicate, input and read-back checks. Reference and tyre classification rules are unchanged. Buffalo Fill stays 1.0.5; no booking or sale is submitted."
 }
