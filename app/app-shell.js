@@ -101,6 +101,10 @@
         nav.setAttribute("aria-label", "Tempe app");
         var inner = doc.createElement("div");
         inner.className = "tempe-appbar-tabs";
+        var mark = doc.createElement("img");
+        mark.className = "tempe-appbar-mark"; mark.alt = "PINAD"; mark.width = 20; mark.height = 44;
+        mark.src = resolve(base, "../pinad-mark.webp");
+        inner.appendChild(mark);
         for (var i = 0; i < TABS.length; i++) {
             var a = doc.createElement("a");
             a.className = "tempe-appbar-tab";

@@ -47,8 +47,21 @@ html.tempe-app body {
     padding-top: 6px;
 }
 
+/* The logo. Order Check's Jarvis mode shows its own, larger one. */
+#tempe-appbar .tempe-appbar-mark {
+    flex: none;
+    display: block;
+    width: 20px;
+    height: 44px;
+    margin: 0 2px;
+}
+
+body.jarvis-on #tempe-appbar .tempe-appbar-mark {
+    display: none;
+}
+
 #tempe-appbar .tempe-appbar-tab {
-    flex: 1 1 0;
+    flex: 1 1 auto;
     min-width: 0;
     min-height: 44px;
     display: flex;
