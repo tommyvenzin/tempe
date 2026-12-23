@@ -1,0 +1,180 @@
+/* Tempe Order Check: Jarvis mode. Everything is scoped to #jarvis, so the classic board is untouched. */
+html.jarvis-boot, html.jarvis-boot body, body.jarvis-on { background: #000; }
+/* Jarvis was on last time: don't flash the white board while the scripts load (it comes back by itself if they don't). */
+html.jarvis-boot :is(.top, main) { visibility: hidden; animation: j-fallback 0s 6s forwards; }
+@keyframes j-fallback { to { visibility: visible; } }
+body.jarvis-on { overflow: hidden; }
+body.jarvis-on > .top, body.jarvis-on > main { display: none; }
+
+/* The way in, on the classic board */
+.jarvis-in { display: inline-flex; align-items: center; gap: 8px; padding: 5px 14px 5px 10px; border: 1px solid #1d5a53; border-radius: 4px; background: #000; color: #dfe8e6; font-weight: 600; cursor: pointer; }
+.jarvis-in img { display: block; width: auto; height: 30px; }
+.jarvis-in:hover { background: #0d1716; }
+
+#jarvis {
+  /* Built from the PINAD logo: black, blackened steel, one teal edge light. Red and orange only ever mean a problem. */
+  --panel: #0a0e0e; --line: #1f2b2a; --line-2: #35504c;
+  --text: #e8efed; --dim: #94a5a2; --edge: #45e6d6;
+  --hot: #ff4d52; --checking: #8fa3a0; --waiting: #cdb671; --unpicked: #ff9a3c; --picked: #35dccb; --cleared: #74aaa2; --done: #c6d2cf;
+  position: fixed; z-index: 40; inset: var(--tempe-appbar-h, 0px) 0 0 0;
+  display: grid; grid-template-rows: auto auto var(--band, 148px) minmax(0, 1fr) auto;
+  overflow: hidden; color-scheme: dark;
+  background: #000 url("jarvis-smoke.webp?v=1.7.0") 50% 0 / max(1500px, 100%) auto no-repeat;
+  color: var(--text); font: 400 15px/1.35 "Saira", "Barlow", "Segoe UI", sans-serif; font-variant-numeric: tabular-nums;
+  -webkit-tap-highlight-color: transparent;
+}
+#jarvis * { box-sizing: border-box; min-width: 0; }
+#jarvis button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; text-align: left; }
+#jarvis :focus-visible { outline: 2px solid var(--edge); outline-offset: -2px; }
+#jarvis :is(.s-hot) { --c: var(--hot); } #jarvis .s-checking { --c: var(--checking); } #jarvis .s-waiting { --c: var(--waiting); }
+#jarvis :is(.s-unpicked, .s-late) { --c: var(--unpicked); } #jarvis .s-picked { --c: var(--picked); } #jarvis .s-cleared { --c: var(--cleared); } #jarvis .s-done { --c: var(--done); }
+
+/* ---- head: the briefing, the tools, the salespeople */
+.j-head { position: relative; z-index: 3; display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 4px 24px; align-items: start; padding: 16px max(24px, env(safe-area-inset-right, 0px)) 0 max(24px, env(safe-area-inset-left, 0px)); }
+.j-mark { grid-row: 1 / 4; display: block; width: auto; height: 112px; margin: 0 -4px 0 2px; }
+.j-say { align-self: center; margin: 0; font-size: clamp(22px, 2vw, 32px); font-weight: 500; font-stretch: 108%; line-height: 1.12; text-wrap: balance; }
+.j-feed { grid-column: 2 / -1; margin: 0; color: var(--dim); }
+.j-tools { display: flex; align-items: center; gap: 8px; }
+.j-btn { display: inline-flex; align-items: center; gap: 8px; min-height: 40px; }
+#jarvis .j-btn { padding: 0 13px 0 10px; background: #131a1a; clip-path: polygon(0 0, calc(100% - 9px) 0, 100% 9px, 100% 100%, 9px 100%, 0 calc(100% - 9px)); transition: background-color 0.15s; }
+#jarvis .j-btn:hover { background: #1f2f2d; }
+.j-btn svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+#jarvis .j-find { display: none; }
+.j-sound[aria-pressed="false"] .j-wave, .j-sound[aria-pressed="true"] .j-mute { display: none; }
+.j-sound[aria-pressed="true"] { color: var(--edge); }
+.j-refresh.is-busy svg { animation: j-turn 0.9s linear infinite; }
+@keyframes j-turn { to { transform: rotate(360deg); } }
+.j-q { width: 260px; height: 40px; padding: 0 12px; border: 1px solid var(--line); border-radius: 0; background: rgba(5, 8, 8, 0.8); color: var(--text); font: inherit; -webkit-appearance: none; appearance: none; }
+.j-q::placeholder { color: var(--dim); opacity: 1; }
+.j-people { grid-column: 2 / -1; display: flex; flex-wrap: wrap; gap: 4px; margin: 4px 0 0 -10px; }
+#jarvis .j-people button { display: inline-flex; align-items: center; gap: 6px; min-height: 34px; padding: 0 10px; color: var(--dim); font-weight: 600; white-space: nowrap; border-bottom: 2px solid transparent; }
+#jarvis .j-people button:hover { color: var(--text); }
+#jarvis .j-people button[aria-pressed="true"] { color: var(--text); border-color: var(--edge); }
+.j-people b { min-width: 19px; padding: 0 5px; background: var(--c); color: #0a0605; font-size: 13px; font-weight: 700; line-height: 19px; text-align: center; }
+.j-problem { position: relative; z-index: 3; grid-row: 2; margin: 10px 24px 0; padding: 8px 12px; background: #2b2208; color: #ffe9a8; font-weight: 500; }
+
+/* ---- the tyre */
+.j-band { grid-row: 3; position: relative; z-index: 1; }
+.j-band canvas { position: absolute; left: 0; top: 0; width: 100%; pointer-events: none; }
+.j-bloom { filter: blur(15px); opacity: 0.62; }
+
+/* ---- the boxes */
+.j-deck { grid-row: 4; position: relative; z-index: 2; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 18px; padding: 0 max(24px, env(safe-area-inset-right, 0px)) 22px max(24px, env(safe-area-inset-left, 0px)); min-height: 0; }
+/* Cut like the blades of the logo, with its light catching the top left edge. */
+.j-box { position: relative; padding: 1.5px; min-height: 0; background: linear-gradient(128deg, #8ffaf0 0, #2fb3a6 7%, #1b4843 24%, #232d2c 46%, #1a2221 72%, #1f7a70 100%); }
+.j-box, .j-in { clip-path: polygon(0 0, calc(100% - 78px) 0, 100% 26px, 100% 100%, 26px 100%, 0 calc(100% - 58px)); }
+.j-in { position: relative; display: grid; grid-template-rows: auto minmax(0, 1fr); height: 100%; background: linear-gradient(168deg, #1b2524 0, #101616 90px, var(--panel) 210px); }
+.j-in::after { content: ""; position: absolute; inset: auto 0 0; height: 44px; background: linear-gradient(transparent, var(--panel) 55%); pointer-events: none; }
+.j-top { display: flex; align-items: center; gap: 18px; padding: 14px 22px 12px 20px; border-bottom: 1px solid var(--line); }
+.j-n { flex: none; min-width: 1.25em; font-size: 60px; font-weight: 700; font-stretch: 125%; line-height: 0.95; letter-spacing: -0.03em; text-align: center; }
+.j-top h2 { margin: 0 0 4px; font-size: 20px; font-weight: 600; font-stretch: 112%; line-height: 1.15; }
+.j-chips { display: flex; flex-wrap: wrap; gap: 2px 14px; min-height: 28px; margin-left: -6px; }
+.j-chips:empty { display: none; }
+#jarvis .j-chips button { display: inline-flex; align-items: center; gap: 6px; min-height: 28px; padding: 0 6px; color: var(--dim); }
+#jarvis .j-chips button:hover, #jarvis .j-chips button[aria-pressed="true"] { color: var(--text); }
+#jarvis .j-chips button[aria-pressed="true"] { background: color-mix(in srgb, var(--c) 20%, transparent); }
+.j-chips i { width: 9px; height: 13px; background: var(--c); transform: skewX(-14deg); }
+.j-chips b { color: var(--text); font-weight: 700; }
+.j-scroll { overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: var(--line-2) transparent; padding-bottom: 40px; }
+.j-list { margin: 0; padding: 0; list-style: none; }
+.j-empty, .j-out { margin: 0; padding: 22px 20px; color: var(--dim); max-width: 44ch; }
+#jarvis .j-out button { color: var(--text); text-decoration: underline; text-underline-offset: 3px; }
+
+/* ---- one job */
+.j-job { position: relative; border-bottom: 1px solid rgba(120, 160, 154, 0.16); }
+#jarvis .j-row { display: grid; width: 100%; grid-template-columns: 48px minmax(0, 1fr); column-gap: 14px; row-gap: 1px; padding: 11px 20px 11px 16px; transition: background-color 0.15s; }
+#jarvis .j-row:hover, .j-job.is-hi { background: color-mix(in srgb, var(--c) 9%, transparent); }
+.j-ring { grid-row: 1 / 4; align-self: center; position: relative; display: grid; place-items: center; width: 48px; height: 48px; }
+.j-ring svg { position: absolute; inset: 0; transform: rotate(-90deg); fill: none; stroke-width: 4; }
+.j-ring circle { stroke: color-mix(in srgb, var(--c) 20%, #1b2423); }
+.j-ring circle.is-lit { stroke: var(--c); }
+.s-hot .j-ring circle { stroke: var(--hot); stroke-width: 2; }
+.j-ring b { font-size: 14px; font-weight: 600; font-stretch: 78%; }
+.j-line { display: flex; align-items: baseline; gap: 12px; white-space: nowrap; }
+.j-name { flex: 1; font-size: 16px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.j-amt { flex: none; font-weight: 500; }
+.j-what { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.j-what.is-loud { color: var(--c); font-size: 17px; font-weight: 700; font-stretch: 106%; line-height: 1.3; }
+.j-what.is-state { color: var(--c); font-weight: 500; }
+.j-sub { gap: 10px; color: var(--dim); font-size: 14px; }
+.j-right { flex: none; color: var(--c); font-size: 15px; font-weight: 600; }
+.j-note { flex: 1; overflow: hidden; text-overflow: ellipsis; }
+.j-tag { padding: 0 6px; background: #1f2b2a; color: var(--text); font-size: 13px; }
+.j-more { padding: 0 20px 14px 78px; color: var(--dim); font-size: 14px; animation: j-open 0.25s ease-out; }
+.j-more p { margin: 0 0 8px; overflow-wrap: anywhere; }
+.j-more b { color: var(--text); font-weight: 600; }
+#jarvis .j-act { min-height: 40px; margin-top: 2px; padding: 0 16px; background: var(--c); color: #0a0605; font-size: 15px; font-weight: 700; clip-path: polygon(0 0, calc(100% - 9px) 0, 100% 9px, 100% 100%, 9px 100%, 0 calc(100% - 9px)); }
+@keyframes j-open { from { opacity: 0; transform: translateY(-6px); } }
+.j-job.is-found { animation: j-found 1.6s ease-out; }
+@keyframes j-found { 0%, 35% { background: color-mix(in srgb, var(--c) 34%, transparent); } }
+#jarvis:not(.is-calm) .s-late .j-ring circle.is-lit { animation: j-late 1.7s ease-in-out infinite; }
+@keyframes j-late { 50% { stroke: #ffdcb4; } }
+.j-ghost { position: fixed; z-index: 9; background: #172221; list-style: none; box-shadow: 0 18px 50px rgba(0, 0, 0, 0.6); border: 1px solid var(--c); }
+
+.j-tabs { display: none; }
+.j-tabs b { font-weight: 700; }
+
+/* Short windows (a laptop, or Chrome in the RDP session) */
+@media (min-width: 900px) and (max-height: 800px) {
+  #jarvis { --band: 112px; }
+  .j-head { padding-top: 10px; gap: 0 20px; }
+  .j-mark { height: 100px; }
+  .j-n { font-size: 48px; }
+  .j-top { padding-top: 10px; padding-bottom: 8px; }
+  .j-deck { padding-bottom: 14px; }
+}
+@media (min-width: 900px) and (max-width: 1180px) {
+  .j-btn span { display: none; }
+  #jarvis .j-btn { padding: 0 10px; }
+  .j-q { width: 210px; }
+  .j-n { font-size: 44px; }
+  .j-top { gap: 10px; }
+}
+
+/* ---- phones and narrow windows: one box at a time, thrown like a card */
+#jarvis.is-deck { --band: 92px; grid-template-rows: auto auto var(--band) minmax(0, 1fr) auto; }
+#jarvis.is-deck { background-size: auto 440px; background-position: 14% 0; }
+.is-deck .j-head { grid-template-columns: auto minmax(0, 1fr) auto; gap: 4px 12px; padding: 10px 16px 0; }
+.is-deck .j-mark { grid-row: 1 / 3; height: 68px; margin: 0; }
+.is-deck .j-refresh:not([hidden]) ~ .j-sound { display: none; }   /* the app: the switch is on the classic board */
+.is-deck .j-say { font-size: 18px; font-stretch: 100%; line-height: 1.2; }
+.is-deck .j-feed { grid-column: 2 / -1; font-size: 13px; font-stretch: 80%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.is-deck .j-tools { gap: 6px; }
+.is-deck .j-btn span { display: none; }
+#jarvis.is-deck .j-btn { justify-content: center; width: 44px; min-height: 44px; padding: 0; }
+#jarvis.is-deck .j-find { display: inline-flex; }
+.is-deck .j-q { display: none; }
+.is-deck.is-finding .j-q { display: block; position: absolute; z-index: 4; left: 16px; right: 16px; bottom: 0; width: auto; height: 46px; background: #0c1211; font-size: 16px; }
+.is-deck .j-people { grid-column: 1 / -1; flex-wrap: nowrap; margin: -2px -16px 0; padding: 0 8px; overflow-x: auto; scrollbar-width: none; overscroll-behavior-x: contain; }
+.is-deck.is-finding .j-people { visibility: hidden; }
+.is-deck .j-people::-webkit-scrollbar { display: none; }
+#jarvis.is-deck .j-people button { min-height: 44px; flex: none; }
+.is-deck .j-problem { margin: 6px 16px 0; font-size: 14px; }
+.is-deck .j-deck { display: block; margin: 0 14px 20px; padding: 0; touch-action: pan-y; }
+.is-deck .j-box { position: absolute; inset: 0; transform-origin: 50% 100%; will-change: transform; touch-action: pan-y; user-select: none; -webkit-user-select: none; }
+.is-deck .j-box * { touch-action: pan-y; }
+.is-deck.is-dragging .j-scroll { overflow: hidden; }
+.is-deck.is-dragging .j-deck { cursor: grabbing; }
+.is-deck .j-top { padding: 9px 18px 7px 14px; gap: 14px; }
+.is-deck .j-top h2 { margin-bottom: 0; }
+.is-deck .j-n { font-size: 48px; }
+#jarvis.is-deck .j-chips button { min-height: 34px; }
+.is-deck .j-scroll { -webkit-overflow-scrolling: touch; }
+#jarvis.is-deck .j-row { padding: 11px 16px 11px 12px; column-gap: 12px; }
+.is-deck .j-more { padding-left: 72px; padding-right: 16px; }
+.is-deck .j-tabs { grid-row: 5; position: relative; z-index: 4; display: grid; grid-template-columns: repeat(3, 1fr); padding: 0 8px max(6px, env(safe-area-inset-bottom, 0px)); background: linear-gradient(180deg, transparent, #000 30%); }
+#jarvis.is-deck .j-tabs button { min-height: 48px; color: var(--dim); font-weight: 600; text-align: center; white-space: nowrap; border-top: 2px solid transparent; transition: color 0.2s, border-color 0.2s; }
+.j-tabs button:nth-child(1) { --c: var(--hot); } .j-tabs button:nth-child(2) { --c: var(--picked); } .j-tabs button:nth-child(3) { --c: var(--done); }
+.j-tabs b { display: inline-block; color: var(--c); }
+#jarvis.is-deck .j-tabs button[aria-selected="true"] { color: var(--text); border-color: var(--c); }
+@media (max-width: 359px) { #jarvis.is-deck .j-tabs button { font-size: 14px; } .is-deck .j-n { font-size: 44px; } }
+@media (max-width: 899px) and (max-height: 620px) { #jarvis.is-deck { --band: 62px; } .is-deck .j-feed { display: none; } }
+@media (max-width: 899px) and (max-height: 460px) { #jarvis.is-deck { --band: 10px; } .is-deck .j-band canvas { display: none; } .is-deck .j-mark { height: 44px; } .is-deck .j-deck { margin-bottom: 14px; } .is-deck .j-n { font-size: 36px; } }
+
+@media (prefers-reduced-motion: reduce) {
+  #jarvis *, #jarvis *::before { animation: none !important; transition: none !important; }
+}
+
+/* The phone app's own bar, while Jarvis mode is on */
+body.jarvis-on #tempe-appbar { background: #000; border-bottom-color: var(--line, #1f2b2a); }
+body.jarvis-on #tempe-appbar .tempe-appbar-tab[aria-current="page"] { color: #e8efed; background: #131a1a; box-shadow: inset 0 0 0 1px #1f7a70; }

@@ -142,6 +142,8 @@
       pickedAt: first(/(\d{4}-\d{2}-\d{2} \d{2}:\d{2}):\d{2}/, c[7]),
       picker: first(/Picked \(\d+\)\s*\d{4}-\d{2}-\d{2} \d{2}:\d{2}(?::\d{2})?\s*(.+)$/, pickedText).trim(),
       progress: /Completed/.test(progressText) ? "Completed" : /Timed Out/i.test(progressText) ? "Timed out" : /In Progress/i.test(progressText) ? "In progress" : progressText,
+      // The Completed label carries its own time, after picking: the job is finished.
+      completedAt: /Completed/.test(progressText) ? first(/(\d{4}-\d{2}-\d{2} \d{2}:\d{2}):\d{2}/, c[8]) : "",
       driver: [...c[8].matchAll(/(\d{2}:\d{2})\s*(?:&gt;|>)\s*Shop Driver \((\d+)\)/g)].map((x) => `${x[1]} shop driver (${x[2]})`),
     };
   }
@@ -221,14 +223,40 @@
   // The newest slip (or slips printed together with it) still not picked, an hour or more
   // after printing. An older slip a newer one replaced (a reprint, another brand) is ignored,
   // and nothing counts once COSTAR or the picking page says the job is completed.
-  function notPicked(slips, row, nowMs) {
-    if (/^Y/i.test(String(row.completed || "").trim())) return [];
+  function newestSlips(slips) {
     const timed = slips.map((s) => ({ s, at: slipMs(s) })).filter((x) => Number.isFinite(x.at));
-    if (!timed.length) return [];
     const newest = Math.max(...timed.map((x) => x.at));
-    return timed
-      .filter((x) => x.at >= newest - 2 * 60000 && !slipDone(x.s) && nowMs - x.at >= NOT_PICKED_MINUTES * 60000)
+    return timed.filter((x) => x.at >= newest - 2 * 60000);
+  }
+  function costarDone(row) { return row.completed === true || /^Y/i.test(String(row.completed || "").trim()); }
+  function notPicked(slips, row, nowMs) {
+    if (costarDone(row)) return [];
+    return newestSlips(slips)
+      .filter((x) => !slipDone(x.s) && nowMs - x.at >= NOT_PICKED_MINUTES * 60000)
       .map((x) => x.s);
+  }
+
+  /* Jarvis mode's three boxes, from a result of evaluate() (or one shared with the team).
+     box: "todo" (not ordered), "ordered", "done", or "" for jobs that never need an order.
+     state: hot | checking | waiting, unpicked | late | picked | cleared, done.
+     since: when the unpicked slip printed; at: when it was completed. */
+  function boxOf(r) {
+    const status = r.status;
+    if (status === "red") return { box: "todo", state: "hot" };
+    if (status === "new" || status === "checking") return { box: "todo", state: "checking" };
+    if (status === "grey") return { box: "", state: "" };
+    const row = r.row || {};
+    const newest = newestSlips(r.slips || []);
+    const slips = newest.map((x) => x.s);
+    if (costarDone(row) || (slips.length && slips.every((s) => s.progress === "Completed"))) {
+      return { box: "done", state: "done", at: slips.map((s) => s.completedAt || "").sort().pop() || "" };
+    }
+    if (status === "amber") return { box: "todo", state: "waiting" };
+    if (status === "warn") return { box: "ordered", state: "late", since: Math.min(...newest.filter((x) => !slipDone(x.s)).map((x) => x.at)) };
+    if (status === "ok") return slips.length ? { box: "ordered", state: "cleared" } : { box: "", state: "" };
+    const open = newest.filter((x) => !slipDone(x.s));
+    if (open.length) return { box: "ordered", state: "unpicked", since: Math.min(...open.map((x) => x.at)) };
+    return { box: "ordered", state: "picked" };
   }
 
   function stuckSummary(stuck, slips, today) {
@@ -333,7 +361,7 @@
     return { set, bad };
   }
 
-  const api = { GRACE_MINUTES, NOT_PICKED_MINUTES, ORDER, FIX, shortFixes, isoOf, parseIso, addDays, friendlyDate, readComment, parsePicking, docKey, evaluate, compare, slipSummary, clean, helperRef, slipTaken, slipDone, notPicked, parseInitials };
+  const api = { GRACE_MINUTES, NOT_PICKED_MINUTES, ORDER, FIX, shortFixes, isoOf, parseIso, addDays, friendlyDate, readComment, parsePicking, docKey, evaluate, compare, slipSummary, clean, helperRef, slipTaken, slipDone, notPicked, boxOf, parseInitials };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.OrderRules = api;
 })(this);

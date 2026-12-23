@@ -1,15 +1,16 @@
-/* Tempe Order Check board 1.6.5
+/* Tempe Order Check board 1.7.0
    On the RDP PC (Order Check reader running): reads WIP from the reader and
    picking from the intranet, works out every job's status and, when signed in
    as the publisher, shares the results with the team and sends Discord alerts.
    Anywhere else: sign in and see the shared results. */
 (() => {
   "use strict";
-  const VERSION = "1.6.5";
+  const VERSION = "1.7.0";
   const R = window.OrderRules;
   const Share = window.OrderShare || null;
   const SHARE_CONFIG = window.ORDER_CHECK_SHARE || null;
   const Discord = window.OrderDiscord || null;
+  const Jarvis = window.OrderJarvis || null;   // jarvis.js: the same board as three boxes
   const params = new URLSearchParams(location.search);
   const READER = (params.get("reader") || "http://127.0.0.1:8795").replace(/\/+$/, "");
   const PICKING = "https://my.tempetyres.com.au/retailpicking/history/";
@@ -40,7 +41,7 @@
     daysLoaded: new Set(), pickingError: "", pickingAt: 0, loadingDays: false,
     searched: new Map(), searching: new Set(), rechecked: new Map(),
     results: [], allResults: [], lastRed: null, expanded: new Set(), bridgeOk: null,
-    prefs: { view: "action", by: "ALL", sound: false, me: "" },
+    prefs: { view: "action", by: "ALL", sound: false, me: "", jarvis: false },
     query: "",
     share: { started: false, note: "", user: null, role: "", error: "", otherPublisher: false, showForm: false, sending: false, lastShared: 0, lastSharedAt: 0 },
     cloud: { rows: null, status: null, acks: {} },
@@ -714,6 +715,7 @@
     renderTally(counts);
     renderPeople(people);
     renderTable(mine);
+    renderJarvis(people, mine);
     const alerts = counts.red + counts.warn;
     document.title = alerts ? `(${alerts}) Order check` : "Order check";
   }
@@ -784,11 +786,14 @@
     for (const b of document.querySelectorAll("[data-view]")) b.setAttribute("aria-pressed", String(b.dataset.view === state.prefs.view));
   }
 
+  function sortPeople(people) {
+    const list = [...people.entries()].sort((a, b) => b[1].red - a[1].red || b[1].warn - a[1].warn || a[0].localeCompare(b[0]));
+    return { list, totalRed: list.reduce((n, [, p]) => n + p.red, 0), totalWarn: list.reduce((n, [, p]) => n + p.warn, 0) };
+  }
+
   function renderPeople(people) {
     const nav = $("people");
-    const list = [...people.entries()].sort((a, b) => b[1].red - a[1].red || b[1].warn - a[1].warn || a[0].localeCompare(b[0]));
-    const totalRed = list.reduce((n, [, p]) => n + p.red, 0);
-    const totalWarn = list.reduce((n, [, p]) => n + p.warn, 0);
+    const { list, totalRed, totalWarn } = sortPeople(people);
     const chip = (by, label, red, warn) =>
       `<button type="button" class="person" data-by="${esc(by)}" aria-pressed="${state.prefs.by === by}">${esc(label)}${red ? `<span class="person-red" aria-label="${red} not ordered">${red}</span>` : ""}${warn ? `<span class="person-warn" aria-label="${warn} not picked">${warn}</span>` : ""}</button>`;
     const out = isSource() ? [...leaveOut()] : [];
@@ -796,10 +801,15 @@
     nav.innerHTML = chip("ALL", "Everyone", totalRed, totalWarn) + list.map(([by, p]) => chip(by, by, p.red, p.warn)).join("") + edit;
   }
 
+  function matches(r) {
+    const q = state.query.trim().toUpperCase();
+    return !q || [r.row.doc, r.row.name, r.row.comment, r.helper ? r.helper.ref : ""].some((v) => String(v || "").toUpperCase().includes(q));
+  }
+
   function renderTable(mine) {
     const view = VIEWS[state.prefs.view] || VIEWS.action;
     const q = state.query.trim().toUpperCase();
-    const rows = mine.filter(view).filter((r) => !q || [r.row.doc, r.row.name, r.row.comment, r.helper ? r.helper.ref : ""].some((v) => String(v || "").toUpperCase().includes(q)));
+    const rows = mine.filter(view).filter(matches);
     $("jobsBody").innerHTML = rows.map(rowHtml).join("");
     const empty = $("empty");
     empty.hidden = rows.length > 0 || !haveData();
@@ -811,12 +821,47 @@
     }
   }
 
+  // Jarvis mode draws what the classic board just worked out. Signing in stays on the classic board.
+  let jarvis = null;
+  function renderJarvis(people, mine) {
+    const on = !!(Jarvis && state.prefs.jarvis && document.body.dataset.mode !== "signin");
+    document.documentElement.classList.remove("jarvis-boot");
+    document.body.classList.toggle("jarvis-on", on);
+    if (!on) { if (jarvis && jarvis.shown) jarvis.hide(); return; }
+    if (!jarvis) {
+      jarvis = Jarvis.create($("jarvis"), {
+        money, setBy, ack: markOk, unack: undoOk,
+        setQuery(text) { state.query = $("q").value = text; render(); },
+        setSound(sound) { $("sound").checked = sound; $("sound").dispatchEvent(new Event("change")); render(); },
+        refresh() { $("refresh").click(); },
+        exit(view) { state.prefs.jarvis = false; if (view) state.prefs.view = view; saveStore(); render(); $("openJarvis").focus(); },
+      });
+      new MutationObserver(() => jarvis.busy($("refresh").disabled)).observe($("refresh"), { attributes: true, attributeFilter: ["disabled"] });
+    }
+    const { list, totalRed, totalWarn } = sortPeople(people);
+    const now = Date.now(), s = state.cloud.status;
+    const problem = $("problem");
+    jarvis.update({
+      rows: mine.filter(matches), by: state.prefs.by, query: state.query, ready: haveData(),
+      people: [["ALL", "Everyone", totalRed, totalWarn], ...list.map(([by, p]) => [by, by, p.red, p.warn])],
+      waiting: isViewer() ? "Waiting for the board on the RDP PC" : $("feedWip").textContent,
+      feed: [$("feedWip").textContent, $("feedPicking").textContent],
+      problems: [problem.hidden ? "" : problem.textContent, state.share.error].filter(Boolean),
+      readAt: isViewer() ? s && s.readAt : state.wip && state.wip.readAt,
+      canAck: canAct(), canRefresh: !$("refresh").hidden, sound: !!state.prefs.sound,
+      calm: isSource(),   // the RDP session redraws over the network: no moving extras there
+      now, today: R.isoOf(new Date(now)),
+    });
+  }
+
   // Jobs the COSTAR helper typed in: online orders (TTW…) and mobile job cards (MJC-…).
   function helperTag(r) {
     if (!r.helper || !r.helper.ref) return "";
     const mobile = r.helper.kind === "mobile";
     return ` <span class="tag ${mobile ? "t-mobile" : "t-online"}" title="Entered by the COSTAR helper: ${esc(r.helper.ref)}">${mobile ? "Mobile" : "Online"}</span>`;
   }
+
+  function canAct() { return isSource() || (isViewer() && Share.canAck !== false); }
 
   function rowHtml(r) {
     const row = r.row;
@@ -832,10 +877,9 @@
     } else {
       detail = `<span class="sub">${esc(r.reason || "")}</span>`;
     }
-    const canAct = isSource() || (isViewer() && Share.canAck !== false);
     let action = "";
-    if (canAct && (r.status === "red" || r.status === "warn")) action = `<button type="button" class="act" data-ack="${esc(row.doc)}">Mark OK</button>`;
-    if (canAct && r.status === "ok" && r.label === "Marked OK") action = `<button type="button" class="act quiet" data-unack="${esc(row.doc)}">Undo</button>`;
+    if (canAct() && (r.status === "red" || r.status === "warn")) action = `<button type="button" class="act" data-ack="${esc(row.doc)}">Mark OK</button>`;
+    if (canAct() && r.status === "ok" && r.label === "Marked OK") action = `<button type="button" class="act quiet" data-unack="${esc(row.doc)}">Undo</button>`;
     const open = state.expanded.has(row.doc);
     const hasSlips = r.slips && r.slips.length;
     const main = `<tr class="job s-${r.status}${hasSlips ? " has-slips" : ""}" data-doc="${esc(row.doc)}"${hasSlips ? ` aria-expanded="${open}" tabindex="0"` : ""}>
@@ -944,16 +988,19 @@
     return error && error.message ? error.message : "Couldn't sign in.";
   }
 
+  function setBy(by) {
+    state.prefs.by = by; saveStore();
+    history.replaceState(null, "", by === "ALL" ? location.pathname + location.search : `#by=${by}`);
+    render();
+  }
+
   function wire() {
     document.addEventListener("click", (event) => {
       const t = event.target.closest("button, tr.has-slips");
-      if (!t) return;
+      if (!t || t.closest("#jarvis")) return;   // Jarvis mode handles its own buttons
       if (t.dataset.view) { state.prefs.view = t.dataset.view; saveStore(); render(); return; }
-      if (t.dataset.by) {
-        state.prefs.by = t.dataset.by; saveStore();
-        history.replaceState(null, "", t.dataset.by === "ALL" ? location.pathname + location.search : `#by=${t.dataset.by}`);
-        render(); return;
-      }
+      if (t.dataset.by) { setBy(t.dataset.by); return; }
+      if (t.id === "openJarvis") { state.prefs.jarvis = true; saveStore(); render(); return; }
       if (t.dataset.ack) { markOk(t.dataset.ack); return; }
       if (t.dataset.unack) { undoOk(t.dataset.unack); return; }
       if (t.id === "refresh") { if (isSource()) refreshNow(); else refreshViewer(); return; }

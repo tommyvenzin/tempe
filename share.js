@@ -92,6 +92,7 @@
         comment: row.comment || "", by: row.by || "", sig: row.sig || "",
       },
     };
+    if (/^Y/i.test(String(row.completed || "").trim())) out.row.completed = true;   // Jarvis mode's Completed box
     if (Array.isArray(r.reasons)) out.reasons = r.reasons.slice(0, 4);
     if (Array.isArray(r.codes)) out.codes = r.codes.slice(0, 4);
     if (r.until !== undefined && r.until !== null) out.until = r.until;
@@ -103,6 +104,7 @@
       out.slips = r.slips.slice().sort((a, b) => (a.time < b.time ? 1 : -1)).slice(0, MAX_SLIPS).map((s) => ({
         time: s.time, qty: s.qty, desc: s.desc, sku: s.sku, bins: s.bins, manual: !!s.manual,
         picked: !!s.picked, pickedAt: s.pickedAt || "", picker: s.picker || "", progress: s.progress || "",
+        ...(s.completedAt ? { completedAt: s.completedAt } : {}),
         driver: Array.isArray(s.driver) ? s.driver : [],
       }));
     }

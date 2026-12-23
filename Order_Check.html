@@ -12,6 +12,8 @@
 <link rel="apple-touch-icon" href="./app/icon-180.png?v=20261129-claw1">
 <link rel="stylesheet" href="./app/app.css?v=20261124-app1">
 <script src="./app/app-shell.js?v=20261124-app1"></script>
+<link rel="stylesheet" href="jarvis.css?v=1.7.0">
+<script>try { if (JSON.parse(localStorage.getItem("orderCheck.v1")).prefs.jarvis) document.documentElement.classList.add("jarvis-boot"); } catch (_) { /* first visit */ }</script>
 <title>Order check</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -237,6 +239,7 @@
     <label class="toggle"><input type="checkbox" id="sound"> Sound for new alerts</label>
     <button type="button" class="link" id="openDiscord" hidden>Discord alerts</button>
     <button type="button" id="refresh">Refresh now</button>
+    <button type="button" class="jarvis-in" id="openJarvis"><img src="pinad-mark.webp?v=1.7.0" width="408" height="896" alt="">Jarvis mode</button>
   </div>
 </header>
 
@@ -319,10 +322,13 @@
   <p class="empty board-only" id="empty" hidden></p>
 </main>
 
-<script src="order-rules.js?v=1.6.5"></script>
-<script src="share-config.js?v=1.6.5"></script>
-<script src="share.js?v=1.6.5"></script>
-<script src="discord.js?v=1.6.5"></script>
-<script src="order-check.js?v=1.6.5"></script>
+<div id="jarvis" hidden></div>
+
+<script src="order-rules.js?v=1.7.0"></script>
+<script src="share-config.js?v=1.7.0"></script>
+<script src="share.js?v=1.7.0"></script>
+<script src="discord.js?v=1.7.0"></script>
+<script src="jarvis.js?v=1.7.0"></script>
+<script src="order-check.js?v=1.7.0"></script>
 </body>
 </html>
