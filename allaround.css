@@ -4067,7 +4067,7 @@ body.price-checker-page .jobcard-shared-toast {
         font-size: 16px;
     }
 
-    body.price-checker-page #skuInput {
+    body.price-checker-page .falt-size-box {
         grid-area: size;
     }
 
@@ -4809,4 +4809,67 @@ body .navbar .nav-dropdown {
     .brand-mark img {
         width: 21px;
     }
+}
+
+/* ---------- F Alt Tab: the size box, prices not checked, notes with a button ---------- */
+
+.falt-size-box {
+    position: relative;
+    min-width: 0;
+}
+
+.falt-size-box #skuInput {
+    width: 100%;
+    margin: 0;
+}
+
+/* Only touch screens have a number pad to swap. */
+body.price-checker-page .controls-card button.falt-keys {
+    display: none;
+}
+
+@media (pointer: coarse) {
+    .falt-size-box #skuInput {
+        padding-right: 58px !important;
+    }
+
+    body.price-checker-page .controls-card button.falt-keys {
+        display: grid;
+        place-items: center;
+        position: absolute;
+        top: 0;
+        right: 0;
+        bottom: 0;
+        width: 52px;
+        min-height: 0;
+        margin: 0;
+        padding: 0;
+        border: 0;
+        border-left: 1px solid var(--app-line);
+        border-radius: 0 11px 11px 0;
+        color: #94a3b8;
+        background: none;
+        box-shadow: none;
+        font-size: 0.8rem;
+        font-weight: 700;
+    }
+}
+
+.falt-price-none {
+    color: #94a3b8;
+    font-weight: 600;
+}
+
+body .falt-unchecked {
+    color: #fbbf24;
+    font-weight: 650;
+}
+
+#resultsTable tr[data-message="warn"] td {
+    color: #fde68a;
+    background: rgba(120, 53, 15, 0.28);
+}
+
+#resultsTable tr[data-message] button {
+    margin: 4px 0 4px 8px;
 }

@@ -5,6 +5,8 @@ console.log("F_alt_tab.js loaded successfully");
    ========================= */
 
 const EXTENSION_BRIDGE_TIMEOUT_MS = 20000;
+const TEMPE_CAPTCHA = "captcha-or-blocked-response";
+const PHONE_NOT_CONNECTED = "This phone isn't connected to the desk PC. On the desk PC click Show phone QR and scan the code with this phone, then search again.";
 let extensionFetchRequestCounter = 0;
 
 function fetchViaExtension(targetUrl, options = {}) {
@@ -121,6 +123,12 @@ function looksLikeBlockedPage(html) {
     );
 }
 
+// Tempe's own pages carry a captcha for their enquiry form, so the word alone
+// proves nothing. Their titles end in "| Tempe Tyres"; the human check's does not.
+function looksLikeTempePage(html) {
+    return /<title>[^<]*\|\s*Tempe Tyres\s*<\/title>/i.test(String(html || ""));
+}
+
 function looksLikeJinaResponse(text) {
     const raw = unwrapPreResponse(text);
     return (
@@ -233,6 +241,8 @@ async function describePcError(error) {
 
 async function fetchTextWithFallback(targetUrl) {
     const viaPc = usesPcReceiver();
+    // A phone has no Chrome extension: say so now, not after a 20 second wait.
+    if (!viaPc && isFAltTouchOnly()) throw new Error(PHONE_NOT_CONNECTED);
     console.log(viaPc ? "Fetching through paired PC receiver:" : "Fetching through Chrome extension:", targetUrl);
 
     const result = viaPc
@@ -247,8 +257,8 @@ async function fetchTextWithFallback(targetUrl) {
 
     const hasProducts = text.includes("product-container");
 
-    if (!hasProducts && looksLikeBlockedPage(text)) {
-        throw new Error("captcha-or-blocked-response");
+    if (!hasProducts && !looksLikeTempePage(text) && looksLikeBlockedPage(text)) {
+        throw new Error(TEMPE_CAPTCHA);
     }
 
     return {
@@ -314,6 +324,19 @@ function extractSkuFromProductUrl(url) {
     } catch {}
 
     return "";
+}
+
+// Some links end in the pattern ("…-95w-r330") because the tyre has no SKU in
+// its link. R330 is then the pattern, not something COSTAR knows.
+function isPatternNotSku(sku, item) {
+    const squash = (text) => String(text || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
+    const wanted = squash(sku);
+    return !!wanted && [item.pattern, item.model].some((text) => squash(text).includes(wanted));
+}
+
+function skuFromProductLink(link, item) {
+    const sku = extractSkuFromProductUrl(link);
+    return sku && !isPatternNotSku(sku, item) ? sku : "";
 }
 
 // Short confirmation for SKU and link copies. Styled by .falt-toast in
@@ -479,12 +502,14 @@ function parseTempetyresHtmlProducts(html) {
         const model = `${size} ${pattern}`.trim() || "No model";
         const rawPrice = item.querySelector(".sale-price span")?.textContent.trim() || "0";
         const price = parseFloat(rawPrice.replace(/[^\d.]/g, "")) || 0;
+        // "$TBC", "Call" or "SOLDOUT" where the price goes.
+        const priceNote = price ? "" : /sold\s*out/i.test(item.querySelector(".sale-price")?.textContent || "") ? "Sold out" : "No price";
         const stock = item.querySelector(".stocklevel-small .stock-label")?.textContent.trim() || "On Order";
         const linkEl = item.querySelector(".image-container a");
         const link = linkEl ? normalizeAbsoluteUrl(linkEl.getAttribute("href")) : "#";
 
         const hiddenSku = item.querySelector("input[name='tyresku']")?.value?.trim() || "";
-        const urlSku = extractSkuFromProductUrl(link);
+        const urlSku = skuFromProductLink(link, { pattern, model });
         const sku = hiddenSku || urlSku || "No SKU";
 
         return {
@@ -493,6 +518,7 @@ function parseTempetyresHtmlProducts(html) {
             model,
             pattern,
             price,
+            priceNote,
             stock,
             sku,
             link,
@@ -581,18 +607,42 @@ function parseJinaMarkdownProducts(text) {
     return products;
 }
 
-function buildTempeTyreSearchUrl(size) {
-    const cleanSize = String(size || "").trim();
+// What was typed, as Tempe wants it: "225/45R18", "225 45 18" and "2254518" are
+// "2254518", "195R14C" is "19514", anything else that can be an SKU is that SKU
+// in capitals. "" when it is neither.
+function normalizeTyreQuery(text) {
+    const typed = String(text || "").trim().toUpperCase();
+    const size =
+        /^(?:LT|P)?(\d{3})[\s\/-]*(\d{2})[\s\/-]*Z?R?F?[\s\/-]*(\d{2})(?:C|LT)?(?:\s+\d{2,3}(?:\/\d{2,3})?\s*[A-Z]{1,2})?$/.exec(typed) ||
+        /^(?:LT|P)?(\d{3})[\s\/-]*Z?R?[\s\/-]*(\d{2})(?:C|LT)?$/.exec(typed);
 
-    if (!cleanSize || ![5, 7].includes(cleanSize.length)) {
-        return "";
+    if (size) return size.slice(1).join("");
+    return /^(?=.*\d)[A-Z0-9][A-Z0-9._-]{2,39}$/.test(typed) ? typed : "";
+}
+
+// 7 digits can also be an SKU (2206663): a size has a width ending in 5, a
+// profile in steps of 5 and a real rim. 5 digits are a width and a rim.
+function isTyreSizeKey(key) {
+    const full = /^(\d{3})(\d{2})(\d{2})$/.exec(key);
+    if (full) {
+        const [width, profile, rim] = full.slice(1).map(Number);
+        return width >= 105 && width <= 455 && width % 10 === 5 && profile >= 20 && profile % 5 === 0 && rim >= 10 && rim <= 30;
     }
 
-    const width = cleanSize.slice(0, 3);
-    const diameter = cleanSize.slice(-2);
-    const profile = cleanSize.length === 7
-        ? cleanSize.slice(3, 5)
-        : "Not%20Specified";
+    const short = /^(\d{3})(\d{2})$/.exec(key);
+    if (!short) return false;
+    const [width, rim] = short.slice(1).map(Number);
+    return width >= 105 && width % 5 === 0 && rim >= 10 && rim <= 30;
+}
+
+function buildTempeTyreSearchUrl(query) {
+    const key = normalizeTyreQuery(query);
+    if (!key) return "";
+    if (!isTyreSizeKey(key)) return `https://www.tempetyres.com.au/search?q=${encodeURIComponent(key)}`;
+
+    const width = key.slice(0, 3);
+    const diameter = key.slice(-2);
+    const profile = key.length === 7 ? key.slice(3, 5) : "Not%20Specified";
 
     return `https://www.tempetyres.com.au/tyres?TyreWidth=${width}&TyreProfile=${profile}&TyreDiameter=${diameter}`;
 }
@@ -684,7 +734,7 @@ function getCurrentSizeQueries() {
         .trim()
         .split("\n")
         .map((line) => line.trim())
-        .filter((query) => [5, 7].includes(query.length));
+        .filter(Boolean);
 }
 
 function copyCurrentTempeSearchLinksImmediate() {
@@ -743,14 +793,15 @@ function extractProductAnalytics(html) {
 const FALT_CACHE_KEY = "tempe:falt-cache:v1";
 const LISTING_FRESH_MS = 90 * 1000;              // reused as-is, no request
 const LISTING_KEEP_MS = 12 * 60 * 60 * 1000;     // shown instantly, then refreshed
-const DETAIL_FRESH_MS = 10 * 60 * 1000;          // Bridgestone hidden price reused as-is
+const DETAIL_FRESH_MS = 10 * 60 * 1000;          // a product page is not asked for again
+const HIDDEN_PRICE_FRESH_MS = 2 * 60 * 60 * 1000; // nor a hidden price, while the listed price is the same
 const DETAIL_KEEP_MS = 30 * 24 * 60 * 60 * 1000; // a product link's SKU never changes
 // localStorage on this website is shared with Project C, Order Check and the
 // PC pairing, so saved results stay small.
 const MAX_SAVED_LISTINGS = 12;
 const MAX_SAVED_DETAILS = 300;
 const MAX_SAVED_CHARS = 400 * 1024;
-const DETAIL_CONCURRENCY = 8;                    // product pages in flight across all searches
+const DETAIL_CONCURRENCY = 3;                    // product pages in flight across all searches: more brings Tempe's captcha
 const PC_DETAIL_CONCURRENCY = 2;                 // the PC helper fetches 2 Tempe pages at a time
 
 const MISSING_SKUS = new Set(["", "No SKU", "No SKU available", "JINA-N/A"]);
@@ -761,6 +812,13 @@ const fAltListingLoads = new Map();
 const fAltDetailLoads = new Map();
 const fAltDetailQueue = [];
 let fAltDetailActive = 0;
+let fAltSearchNo = 0;
+// After a captcha the product pages go one at a time with a pause; after a few
+// in a row they stop for a minute (Check again starts them straight away).
+const CAPTCHA_PAUSE_MS = 2500;
+const CAPTCHA_STOP_AFTER = 4;
+const CAPTCHA_STOP_MS = 60 * 1000;
+const fAltCaptcha = { streak: 0, pauseUntil: 0, stopUntil: 0, timer: 0 };
 
 function getFAltCache() {
     if (fAltCache) return fAltCache;
@@ -840,12 +898,14 @@ function saveFAltCacheNow() {
 }
 
 function compactProduct(item) {
-    const { make, model, pattern, price, stock, sku, link, source } = item;
-    return { make, model, pattern, price, stock, sku, link, source };
+    const { make, model, pattern, price, priceNote, stock, sku, link, source } = item;
+    return { make, model, pattern, price, priceNote, stock, sku, link, source };
 }
 
 function reviveProduct(item) {
-    return { ...item, brand: item.make };
+    // Results saved before 24 Dec 2026 may hold a pattern name as the SKU.
+    const fromLink = item.sku && item.sku === extractSkuFromProductUrl(item.link);
+    return { ...item, brand: item.make, sku: fromLink && isPatternNotSku(item.sku, item) ? "No SKU" : item.sku };
 }
 
 function needsSkuLookup(item) {
@@ -862,13 +922,15 @@ function wantsProductDetail(item) {
 
 function savedDetailIsEnough(item, detail) {
     if (!detail) return false;
-    if (Date.now() - detail.t < DETAIL_FRESH_MS) return true;
+    const age = Date.now() - detail.t;
+    if (age < DETAIL_FRESH_MS) return true;
+    if (isBridgestone(item) && detail.hiddenPrice > 0 && detail.listPrice === item.price) return age < HIDDEN_PRICE_FRESH_MS;
 
     // Only Bridgestone prices go stale; a found SKU is good for as long as it is kept.
     return !isBridgestone(item) && !!detail.sku;
 }
 
-function applyProductDetail(item, detail, { final = false } = {}) {
+function applyProductDetail(item, detail, { final = false, failed = false } = {}) {
     const updated = { ...item };
 
     // Recover SKU from ecomm_prodid whenever the listing page did not expose
@@ -877,32 +939,55 @@ function applyProductDetail(item, detail, { final = false } = {}) {
     if (needsSkuLookup(item)) {
         updated.sku =
             detail?.sku ||
-            extractSkuFromProductUrl(item.link) ||
+            skuFromProductLink(item.link, item) ||
             (final ? "SKU unavailable" : item.sku);
     }
 
     // For Bridgestone, always preserve the public/listing price and override
     // the working price with ecomm_totalvalue when found.
-    if (isBridgestone(item) && Number.isFinite(detail?.hiddenPrice)) {
-        updated.originalPrice = Number(item.price || 0);
-        updated.price = detail.hiddenPrice;
-        updated.bridgestoneHiddenPrice = true;
+    // When its page could not be read, say so: the public price must not look like
+    // the real one, and an older hidden price says how old it is.
+    if (isBridgestone(item)) {
+        if (detail?.hiddenPrice > 0) {
+            updated.originalPrice = Number(item.price || 0);
+            updated.price = detail.hiddenPrice;
+            updated.bridgestoneHiddenPrice = true;
+            if (failed) updated.priceFrom = detail.t;
+        } else if (failed && item.price > 0) {
+            updated.priceUnchecked = true;
+        }
     }
 
     return updated;
 }
 
-function runDetailLimited(task) {
+// Newest search first; in it, the Bridgestones in stock, then the other
+// Bridgestones, then missing SKUs. Second tries go last.
+function runDetailLimited(task, searchNo, rank) {
     return new Promise((resolve, reject) => {
-        fAltDetailQueue.push({ task, resolve, reject });
+        fAltDetailQueue.push({ task, resolve, reject, searchNo, rank });
+        fAltDetailQueue.sort((a, b) => b.searchNo - a.searchNo || a.rank - b.rank);
         pumpDetailQueue();
     });
 }
 
 function pumpDetailQueue() {
+    const now = Date.now();
+
+    if (now < fAltCaptcha.stopUntil) {
+        fAltDetailQueue.splice(0).forEach(({ reject }) => reject(new Error(TEMPE_CAPTCHA)));
+        return;
+    }
+
+    if (now < fAltCaptcha.pauseUntil) {
+        window.clearTimeout(fAltCaptcha.timer);
+        fAltCaptcha.timer = window.setTimeout(pumpDetailQueue, fAltCaptcha.pauseUntil - now + 20);
+        return;
+    }
+
     // More than the PC helper can fetch at once would only hold its
     // connections and lock out the next search.
-    const limit = usesPcReceiver() ? PC_DETAIL_CONCURRENCY : DETAIL_CONCURRENCY;
+    const limit = fAltCaptcha.streak ? 1 : usesPcReceiver() ? PC_DETAIL_CONCURRENCY : DETAIL_CONCURRENCY;
 
     while (fAltDetailActive < limit && fAltDetailQueue.length) {
         const { task, resolve, reject } = fAltDetailQueue.shift();
@@ -910,7 +995,13 @@ function pumpDetailQueue() {
 
         Promise.resolve()
             .then(task)
-            .then(resolve, reject)
+            .then((value) => {
+                fAltCaptcha.streak = 0;
+                resolve(value);
+            }, (error) => {
+                if (error?.message === TEMPE_CAPTCHA) noteTempeCaptcha();
+                reject(error);
+            })
             .finally(() => {
                 fAltDetailActive--;
                 pumpDetailQueue();
@@ -918,12 +1009,43 @@ function pumpDetailQueue() {
     }
 }
 
+function noteTempeCaptcha() {
+    fAltCaptcha.streak++;
+    fAltCaptcha.pauseUntil = Date.now() + CAPTCHA_PAUSE_MS;
+    if (fAltCaptcha.streak >= CAPTCHA_STOP_AFTER) {
+        fAltCaptcha.stopUntil = Date.now() + CAPTCHA_STOP_MS;
+        fAltCaptcha.streak = 0;
+    }
+}
+
+// An SKU search lists wheels too, and can open the tyre's own page straight away.
+function readSkuSearch(result) {
+    const listed = parseTempetyresHtmlProducts(result.text).filter((item) => /\d{3}\S*R\d{2}/i.test(item.model));
+    if (listed.length) return listed;
+
+    const doc = new DOMParser().parseFromString(result.text, "text/html");
+    const title = /^(.+?)\s+((?:LT|P)?\d{3}\S*R\d{2}\S*(?:\s+\d{2,3}(?:\/\d{2,3})?[A-Z]{1,2}\b)?)\s*(.*?)\s*\|\s*Tyres\s*\|/i.exec(doc.title);
+    const analytics = extractProductAnalytics(result.text);
+    if (!title || !analytics.sku) return [];
+
+    const [, make, size, pattern] = title;
+    const price = parseFloat(doc.querySelector("input[name='price']")?.value) || 0;
+    const shop = [...doc.querySelectorAll("p")].find((p) => /Tempe NSW/.test(p.textContent) && p.querySelector(".stock-label"));
+    const link = normalizeAbsoluteUrl(result.finalUrl);
+    getFAltCache().details[link] = { t: Date.now(), sku: analytics.sku, hiddenPrice: analytics.hiddenPrice, listPrice: price };
+
+    return [{
+        make, brand: make, model: `${size} ${pattern}`.trim(), pattern, price, priceNote: price ? "" : "No price",
+        stock: shop?.querySelector(".stock-label").textContent.trim() || "No status", sku: analytics.sku, link, source: "html",
+    }];
+}
+
 function loadListing(size) {
     if (fAltListingLoads.has(size)) return fAltListingLoads.get(size);
 
     const load = (async () => {
         const result = await fetchTextWithFallback(buildTempeTyreSearchUrl(size));
-        const htmlProducts = parseTempetyresHtmlProducts(result.text);
+        const htmlProducts = isTyreSizeKey(size) ? parseTempetyresHtmlProducts(result.text) : readSkuSearch(result);
         const products = htmlProducts.length
             ? htmlProducts
             : parseJinaMarkdownProducts(result.text);
@@ -943,21 +1065,31 @@ function loadListing(size) {
     return load;
 }
 
-function loadProductDetail(link) {
+function loadProductDetail(item, searchNo) {
+    const link = item.link;
     if (fAltDetailLoads.has(link)) return fAltDetailLoads.get(link);
 
-    const load = runDetailLimited(async () => {
+    const rank = !isBridgestone(item) ? 2 : isAvailableStock(item.stock) ? 0 : 1;
+    const read = async () => {
         const analytics = extractProductAnalytics(await fetchHtmlWithFallback(link));
         const detail = {
             t: Date.now(),
             sku: analytics.sku,
             hiddenPrice: analytics.hiddenPrice,
+            listPrice: item.price,
         };
 
         getFAltCache().details[link] = detail;
         saveFAltCacheSoon();
         return detail;
-    }).finally(() => fAltDetailLoads.delete(link));
+    };
+
+    const load = runDetailLimited(read, searchNo, rank)
+        .catch((error) => {
+            if (error.message === PHONE_NOT_CONNECTED) throw error;
+            return runDetailLimited(read, searchNo, rank + 10);
+        })
+        .finally(() => fAltDetailLoads.delete(link));
 
     fAltDetailLoads.set(link, load);
     return load;
@@ -967,8 +1099,10 @@ function loadProductDetail(link) {
 // results first (if any), then the live listing, then each product page as it
 // lands. Product pages for saved results are requested alongside the live
 // listing instead of after it. Never rejects; resolves with the final state.
-async function searchTyreSize(size, onUpdate = () => {}) {
+async function searchTyreSize(query, onUpdate = () => {}) {
+    const size = normalizeTyreQuery(query);
     const manualUrl = buildTempeTyreSearchUrl(size);
+    const searchNo = ++fAltSearchNo;
 
     if (!manualUrl) {
         const result = {
@@ -1000,7 +1134,7 @@ async function searchTyreSize(size, onUpdate = () => {}) {
             if (!wantsProductDetail(item)) return item;
 
             const state = details.get(item.link);
-            const updated = applyProductDetail(item, state?.detail, { final: state?.final });
+            const updated = applyProductDetail(item, state?.detail, { final: state?.final, failed: state?.failed });
             updated.detailPending = !!state?.pending;
             return updated;
         });
@@ -1012,6 +1146,7 @@ async function searchTyreSize(size, onUpdate = () => {}) {
             errorLink,
             loading,
             pending: products.filter((item) => item.detailPending).length,
+            captcha: [...details.values()].some((state) => state.captcha),
             savedAt,
         };
     };
@@ -1037,12 +1172,14 @@ async function searchTyreSize(size, onUpdate = () => {}) {
 
         if (!state.pending) return null;
 
-        state.done = loadProductDetail(item.link)
+        state.done = loadProductDetail(item, searchNo)
             .then((detail) => {
                 state.detail = detail;
                 state.final = true;
             })
             .catch((err) => {
+                state.failed = true;
+                state.captcha = err?.message === TEMPE_CAPTCHA;
                 console.warn(`Could not enrich product details for ${item.sku || item.link}:`, err);
             })
             .finally(() => {
@@ -1098,11 +1235,8 @@ function handleSizeTyping(event) {
 
     const sizes = String(input.value || "")
         .split("\n")
-        .map((line) => line.trim())
-        .filter((size) =>
-            /^\d+$/.test(size) &&
-            (size.length === 7 || (size.length === 5 && shortSizesAllowed))
-        );
+        .map(normalizeTyreQuery)
+        .filter((size) => isTyreSizeKey(size) && (size.length === 7 || shortSizesAllowed));
 
     if (!sizes.length) return;
 
@@ -1128,16 +1262,6 @@ if (document.readyState === "loading") {
 }
 
 window.addEventListener("pagehide", saveFAltCacheNow);
-
-async function fetchTyreProductsBySize(size) {
-    const result = await searchTyreSize(size);
-
-    return {
-        products: result.products,
-        manualUrl: result.manualUrl,
-        error: result.products.length ? "" : result.error,
-    };
-}
 
 function renderManualFallbackRow(query, manualUrl, message = "Could not load results automatically", reason = "", pcCopyUrl = "") {
     return `<tr data-message="error">
@@ -1175,6 +1299,11 @@ function renderFAltProductRow(item) {
     // Rows are shown before their product page has loaded; say what is
     // still on its way rather than showing a price or SKU that may change.
     const pricePending = item.detailPending && isBridgestone(item);
+    const priceWas = item.bridgestoneHiddenPrice && originalPrice > 0 && originalPrice !== price;
+    const priceSays = pricePending ? "checking…"
+        : item.priceUnchecked ? "price not checked"
+        : item.priceFrom ? `price from ${formatSavedAge(item.priceFrom)}`
+        : "";
     const skuPending = item.detailPending && needsSkuLookup(item);
 
     const skuDisplay = sku === "JINA-N/A"
@@ -1199,12 +1328,14 @@ function renderFAltProductRow(item) {
         </td>
 
         <td class="falt-price">
-            ${item.bridgestoneHiddenPrice
+            ${!price
+                ? `<span class="falt-price-none">${escapeHtml(item.priceNote || "No price")}</span>`
+                : priceWas
                 ? `<div class="falt-price-was">$${originalPrice.toFixed(2)}</div>
                    <div class="falt-price-now falt-price-hidden">$${price.toFixed(2)}</div>`
                 : `<span class="falt-price-now">$${price.toFixed(2)}</span>`}
-            ${pricePending
-                ? `<div class="falt-pending">checking…</div>`
+            ${priceSays
+                ? `<div class="falt-pending${pricePending ? "" : " falt-unchecked"}">${priceSays}</div>`
                 : ""}
         </td>
 
@@ -1239,6 +1370,9 @@ let savedTinderResults = {};
 let activeTinderResults = {};
 let tinderSearchCounter = 0;
 let tinderLastSearchKey = "";
+let tinderSides = [];            // [front, rear]: { text, key, invalid, update }
+let tinderAvailableOnly = false;
+let tinderRenderQueued = false;
 
 function cloneTinderResults(data) {
     return Object.fromEntries(
@@ -1266,9 +1400,7 @@ function tinderItemMatches(item, keyword) {
 
 function applyTinderTextFilter(keyword) {
     const normalizedKeyword = String(keyword || "").toLowerCase().trim();
-    const baseResults = Object.keys(activeTinderResults).length
-        ? activeTinderResults
-        : savedTinderResults;
+    const baseResults = activeTinderResults;
 
     if (!normalizedKeyword) {
         renderTinderResults(cloneTinderResults(baseResults));
@@ -1303,48 +1435,91 @@ async function Tinder() {
     const searchId = ++tinderSearchCounter;
     const skuInput = document.getElementById("skuInput").value.trim();
     const skuInput2 = document.getElementById("skuInput2").value.trim();
-    const resultsTable = document.querySelector("#resultsTable tbody");
-    // Only sizes that are looked up (7 digits, see fetchTyreDetails).
-    const sizesText = [skuInput, skuInput2].filter((size) => size.length === 7).map(escapeHtml).join(" and ");
-    resultsTable.innerHTML = `<tr data-message="loading"><td colspan="5">Matching ${sizesText || "tyres"}…</td></tr>`;
     tinderLastSearchKey = `${skuInput}|${skuInput2}`;
+    tinderAvailableOnly = false;
     closeFAltKeyboard();
 
-    const fetchTyreDetails = async (size) => {
-        if (!size || size.length !== 7) return [];
+    const sides = [skuInput, skuInput2].map((text) => {
+        const key = tinderSizeKey(text);
+        return { text, key, invalid: !!text && !key, update: null };
+    });
+    tinderSides = sides;
+    renderTinderSearch();
 
-        const result = await fetchTyreProductsBySize(size);
-        return result.products.map((item) => ({
-            brand: item.brand || item.make || "No brand available",
-            pattern: item.pattern || item.model || "No pattern available",
-            price: item.price ? item.price.toFixed(2) : "0.00",
-            stock: item.stock || "On Order",
-            sku: item.sku || "No SKU available",
-            link: item.link || result.manualUrl || "#",
-        }));
-    };
+    // Shown as they arrive, like F Alt Tab: saved results, the live listing,
+    // then each Bridgestone price.
+    await Promise.all(sides.filter((side) => side.key).map((side) => searchTyreSize(side.key, (update) => {
+        // A newer search was started while this one loaded.
+        if (searchId !== tinderSearchCounter) return;
+        side.update = update;
+        queueTinderRender();
+    })));
+}
 
-    const [front, rear] = await Promise.all([
-        fetchTyreDetails(skuInput),
-        fetchTyreDetails(skuInput2),
-    ]);
+// Front and rear need a full size, width to rim.
+function tinderSizeKey(text) {
+    const key = normalizeTyreQuery(text);
+    return key.length === 7 && isTyreSizeKey(key) ? key : "";
+}
 
-    // A newer search was started while this one loaded.
-    if (searchId !== tinderSearchCounter) return;
+function queueTinderRender() {
+    if (tinderRenderQueued) return;
+    tinderRenderQueued = true;
+    window.setTimeout(() => {
+        tinderRenderQueued = false;
+        renderTinderSearch();
+    }, 60);
+}
 
-    const grouped = {};
+function renderTinderSearch() {
     savedTinderResults = {};
 
-    [...front, ...rear].forEach((item) => {
-        grouped[item.brand] = grouped[item.brand] || { front: [], rear: [] };
-        (front.includes(item) ? grouped[item.brand].front : grouped[item.brand].rear).push(item);
-
-        savedTinderResults[item.brand] = savedTinderResults[item.brand] || { front: [], rear: [] };
-        (front.includes(item) ? savedTinderResults[item.brand].front : savedTinderResults[item.brand].rear).push(item);
+    tinderSides.forEach((side, index) => {
+        for (const item of side.update?.products || []) {
+            const brand = item.brand || item.make || "No brand available";
+            savedTinderResults[brand] = savedTinderResults[brand] || { front: [], rear: [] };
+            savedTinderResults[brand][index ? "rear" : "front"].push({
+                brand,
+                pattern: item.pattern || item.model || "No pattern available",
+                price: item.price ? item.price.toFixed(2) : "",
+                priceNote: item.price ? "" : item.priceNote || "No price",
+                priceSays: item.detailPending && isBridgestone(item) ? "checking price…"
+                    : item.priceUnchecked ? "price not checked"
+                    : item.priceFrom ? `price from ${formatSavedAge(item.priceFrom)}`
+                    : "",
+                stock: item.stock || "On Order",
+                sku: item.sku || "No SKU available",
+                link: item.link || side.update.manualUrl || "#",
+            });
+        }
     });
 
-    activeTinderResults = cloneTinderResults(savedTinderResults);
-    renderTinderResults(cloneTinderResults(activeTinderResults));
+    showTinderResults();
+}
+
+// What Available Only and the filter leave of the last search.
+function showTinderResults() {
+    activeTinderResults = tinderAvailableOnly ? availableTinderResults() : cloneTinderResults(savedTinderResults);
+    applyTinderTextFilter(document.getElementById("searchBar")?.value || "");
+}
+
+// Sizes still loading, not understood, or that failed, and why.
+function renderTinderMessages() {
+    const size = (side) => `<strong>${escapeHtml(side.text)}</strong>`;
+
+    return tinderSides.map((side) => {
+        const update = side.update;
+        if (side.invalid) return `<tr data-message="info"><td colspan="5">${size(side)} isn't a full tyre size. Type it like 2353519 or 235/35R19.</td></tr>`;
+        if (!side.key || update?.products.length) return "";
+        if (!update || update.loading) return `<tr data-message="loading"><td colspan="5">Searching ${size(side)}…</td></tr>`;
+        return renderManualFallbackRow(
+            side.text,
+            update.manualUrl,
+            update.error === "No products parsed" ? "Tempe listed no tyres" : "Could not load results",
+            describeFAltLoadError(update.error),
+            update.errorLink
+        );
+    }).join("");
 }
 
 function renderTinderResults(data) {
@@ -1373,9 +1548,9 @@ function renderTinderResults(data) {
             const row = `<tr class="tinder-row" data-brand="${safeBrand.toLowerCase()}">
                 ${i === 0 ? `<td class="tinder-brand" rowspan="${rowCount}">${safeBrand}</td>` : ""}
                 <td class="tinder-front" style="background:${getStockColor(f.stock)};" data-stock="${escapeHtml(f.stock || "")}">
-                    ${f.pattern ? `<a href="${f.link}" target="_blank">${escapeHtml(f.pattern)}</a>` : "No data"}${f.price ? ` - $${escapeHtml(f.price)}` : ""} (${escapeHtml(f.stock || "No stock")})</td>
+                    ${renderTinderTyre(f)}</td>
                 <td class="tinder-rear" style="background:${getStockColor(r.stock)};" data-stock="${escapeHtml(r.stock || "")}">
-                    ${r.pattern ? `<a href="${r.link}" target="_blank">${escapeHtml(r.pattern)}</a>` : "No data"}${r.price ? ` - $${escapeHtml(r.price)}` : ""} (${escapeHtml(r.stock || "No stock")})</td>
+                    ${renderTinderTyre(r)}</td>
 
                 <td class="tinder-sku tinder-front-sku${frontSkuClass}" onclick="copySKU('${safeFrontSku}')">
                     ${escapeHtml(f.sku || "No SKU")}
@@ -1389,16 +1564,27 @@ function renderTinderResults(data) {
         }
     });
 
-    resultsTable.innerHTML = sorted.length
+    const messages = renderTinderMessages();
+    const none = Object.keys(savedTinderResults).length
+        ? "No tyres match the filter or Available Only."
+        : tinderSides.some((side) => side.key) ? "No matching tyres found." : "Enter the front and rear sizes, then press Match Tyres.";
+
+    resultsTable.innerHTML = messages + (sorted.length
         ? rows.join("")
-        : `<tr><td colspan="5">No matching tyres found.</td></tr>`;
+        : messages && !Object.keys(savedTinderResults).length ? "" : `<tr><td colspan="5">${none}</td></tr>`);
+}
+
+function renderTinderTyre(item) {
+    if (!item.pattern) return "No data (No stock)";
+    const price = item.price ? `$${escapeHtml(item.price)}` : escapeHtml(item.priceNote);
+    return `<a href="${item.link}" target="_blank">${escapeHtml(item.pattern)}</a> - ${price}${item.priceSays ? ` <span class="falt-unchecked">${escapeHtml(item.priceSays)}</span>` : ""} (${escapeHtml(item.stock)})`;
 }
 
 function hasTinderSku(item) {
     return !!item.sku && !NO_COPY_SKUS.includes(item.sku);
 }
 
-function removeOutOfStockTinder() {
+function availableTinderResults() {
     const filtered = {};
 
     for (const [brand, sets] of Object.entries(savedTinderResults)) {
@@ -1413,10 +1599,12 @@ function removeOutOfStockTinder() {
         }
     }
 
-    activeTinderResults = cloneTinderResults(filtered);
+    return filtered;
+}
 
-    const currentKeyword = document.getElementById("searchBar")?.value || "";
-    applyTinderTextFilter(currentKeyword);
+function removeOutOfStockTinder() {
+    tinderAvailableOnly = true;
+    showTinderResults();
 }
 
 /* =========================
@@ -1447,7 +1635,7 @@ async function checkPrices({ copyLink = true } = {}) {
         finishedAt: 0,
         revealOnPhone: true,
         sections: queries.map((query) => {
-            const invalid = ![5, 7].includes(query.length);
+            const invalid = !normalizeTyreQuery(query);
 
             return {
                 query,
@@ -1516,7 +1704,7 @@ function describeFAltLoadError(error) {
             return "";
         case "empty-response":
             return "Tempe sent back an empty page.";
-        case "captcha-or-blocked-response":
+        case TEMPE_CAPTCHA:
             return "Tempe asked for a captcha or blocked the request. Open the search below once, then try again.";
         default:
             return error || "";
@@ -1525,6 +1713,27 @@ function describeFAltLoadError(error) {
 
 function renderFAltMessageRow(html) {
     return `<tr data-message="info"><td colspan="5">${html}</td></tr>`;
+}
+
+function renderUncheckedPricesRow(count, captcha) {
+    const what = `<strong>${count} Bridgestone price${count === 1 ? " isn't" : "s aren't"} checked.</strong>`;
+    const why = !captcha ? "Their pages didn't load."
+        : usesPcReceiver() ? "Tempe asked the desk PC for a captcha. Wait a minute, then check again."
+        : `Tempe asked for a captcha. <a class="falt-manual-link" href="https://www.tempetyres.com.au/" target="_blank">Open Tempe</a> and click any tyre to clear it, then check again.`;
+    return `<tr data-message="warn"><td colspan="5">${what} ${why}
+        <button type="button" onclick="recheckFAltPrices()">Check again</button></td></tr>`;
+}
+
+function recheckFAltPrices() {
+    Object.assign(fAltCaptcha, { streak: 0, pauseUntil: 0, stopUntil: 0 });
+    // The search on screen, even if another size has been typed since, and still
+    // with Available Only as it was.
+    const availableOnly = fAltAvailableOnly;
+    document.getElementById("skuInput").value = fAltLastSearchText;
+    checkPrices({ copyLink: false });
+    fAltAvailableOnly = availableOnly;
+    syncFAltAvailableButton();
+    applyFAltRowFilters();
 }
 
 function renderFAltResults() {
@@ -1539,7 +1748,7 @@ function renderFAltResults() {
         const query = section.query;
 
         if (section.invalid) {
-            rows.push([`invalid|${query}`, renderFAltMessageRow(`Invalid input: ${escapeHtml(query)}`)]);
+            rows.push([`invalid|${query}`, renderFAltMessageRow(`<strong>${escapeHtml(query)}</strong> isn't a tyre size or SKU. Type a size like 2254518 or 225/45R18, or an SKU.`)]);
         } else if (section.products.length) {
             section.products.forEach((item) => products.push({ query, item }));
         } else if (section.loading) {
@@ -1548,7 +1757,8 @@ function renderFAltResults() {
             rows.push([`error|${query}`, renderManualFallbackRow(
                 query,
                 section.manualUrl,
-                section.error === "No products parsed" ? "Tempe listed no tyres" : "Could not load results",
+                section.error !== "No products parsed" ? "Could not load results"
+                    : isTyreSizeKey(normalizeTyreQuery(query)) ? "Tempe listed no tyres" : "Tempe found no tyre",
                 describeFAltLoadError(section.error),
                 section.errorLink
             )]);
@@ -1556,7 +1766,13 @@ function renderFAltResults() {
     }
 
     // Cheapest first by the working price (the Bridgestone hidden price once known).
-    products.sort((a, b) => Number(a.item.price || 0) - Number(b.item.price || 0));
+    // Tyres without a price (TBC, sold out) go last.
+    products.sort((a, b) => (Number(a.item.price) || Infinity) - (Number(b.item.price) || Infinity) || 0);
+
+    const unchecked = products.filter(({ item }) => item.priceUnchecked || item.priceFrom).length;
+    if (unchecked && !search.sections.some((section) => section.loading || section.pending)) {
+        rows.push(["unchecked", renderUncheckedPricesRow(unchecked, search.sections.some((section) => section.captcha))]);
+    }
 
     const seen = new Map();
 
@@ -1625,7 +1841,8 @@ function formatSavedAge(time) {
     const minutes = Math.round((Date.now() - time) / 60000);
     if (!Number.isFinite(minutes) || minutes < 1) return "just now";
     if (minutes < 60) return `${minutes} min ago`;
-    return `${Math.round(minutes / 60)} h ago`;
+    if (minutes < 48 * 60) return `${Math.round(minutes / 60)} h ago`;
+    return `${Math.round(minutes / 1440)} days ago`;
 }
 
 function describeFAltStatus(search, shown = null) {
@@ -1741,6 +1958,30 @@ function applyFAltRowFilters() {
 
         row.style.display = matchesKeyword && inStock ? "" : "none";
     });
+
+    showFAltHiddenNote(keyword);
+}
+
+function showFAltHiddenNote(keyword) {
+    const tbody = document.querySelector("#resultsTable tbody");
+    const products = [...(tbody?.querySelectorAll("tr[data-stock]") || [])];
+    document.getElementById("faltHiddenNote")?.remove();
+    if (!products.length || products.some((row) => row.style.display !== "none")) return;
+
+    const why = keyword
+        ? `None of these ${products.length} tyres match the filter “${escapeHtml(keyword)}”${fAltAvailableOnly ? " and are in stock" : ""}.`
+        : `None of these ${products.length} tyres are in stock.`;
+    tbody.insertAdjacentHTML("beforeend", `<tr id="faltHiddenNote" data-message="info"><td colspan="5">${why}
+        <button type="button" onclick="showAllFAltRows()">Show all</button></td></tr>`);
+}
+
+function showAllFAltRows() {
+    const searchBar = document.getElementById("searchBar");
+    if (searchBar) searchBar.value = "";
+    fAltAvailableOnly = false;
+    syncFAltAvailableButton();
+    applyFAltRowFilters();
+    updateFAltStatus(fAltSearch);
 }
 
 /* =========================
@@ -1761,6 +2002,10 @@ function matchesFAltMedia(query) {
 
 function isFAltTouchScreen() {
     return matchesFAltMedia("(pointer: coarse)");
+}
+
+function isFAltTouchOnly() {
+    return isFAltTouchScreen() && !matchesFAltMedia("(any-pointer: fine)");
 }
 
 function usesFAltPhoneBar() {
@@ -1859,7 +2104,7 @@ function handleTinderSizeBlur(event) {
         const rear = document.getElementById("skuInput2")?.value.trim() || "";
         const key = `${front}|${rear}`;
 
-        if (/^\d{7}\|\d{7}$/.test(key) && key !== tinderLastSearchKey) Tinder();
+        if (tinderSizeKey(front) && tinderSizeKey(rear) && key !== tinderLastSearchKey) Tinder();
     }, 150);
 }
 
@@ -1887,6 +2132,21 @@ function onFAltMediaChange(query, listener) {
     const list = window.matchMedia?.(query);
     if (list?.addEventListener) list.addEventListener("change", listener);
     else list?.addListener?.(listener);
+}
+
+// The size box opens the number pad. ABC swaps it for the full keyboard, for
+// SKUs with letters, and 123 swaps it back.
+function toggleFAltKeyboard(button) {
+    const input = document.getElementById("skuInput");
+    const letters = input.inputMode !== "text";
+    input.inputMode = letters ? "text" : "numeric";
+    if (letters) input.removeAttribute("pattern");
+    else input.setAttribute("pattern", "[0-9]*");
+    button.textContent = letters ? "123" : "ABC";
+    button.setAttribute("aria-label", letters ? "Use the number pad" : "Use the letter keyboard");
+    // The iPhone only changes keyboard when the box is entered again.
+    input.blur();
+    input.focus();
 }
 
 function wireFAltPhoneLayout() {
