@@ -21,12 +21,12 @@
     // The most letters each box takes, as the helper checks them (it refuses longer).
     const LIMITS = { name: 100, phone: 20, email: 120, address: 100, address2: 100, suburb: 60, state: 3, postcode: 4, po: 30, comment: 80, makeModel: 60, rego: 15, odometer: 7, shipVia: 20 };
     const NOTE_MAX = 80, MAX_LINES = 25, MAX_ADDS = 8;
-    const DRAFT_KEY = "tempe:ro-draft:v1:", SNAP_KEY = "tempe:ro-snap:v1:", PENDING_KEY = "tempe:ro-pending:v1:", LEFT_KEY = "tempe:ro-left:v1:";
+    const DRAFT_KEY = "tempe:ro-draft:v1:", SNAP_KEY = "tempe:ro-snap:v1:", PENDING_KEY = "tempe:ro-pending:v1:", LEFT_KEY = "tempe:ro-left:v1:", LIST_KEY = "tempe:ro-list:v1";
     const FRESH_MS = 2 * 60 * 1000, DRAFT_MS = 24 * 3600 * 1000, PENDING_MS = 3 * 3600 * 1000;
     // sent: { sig, id } once a save of this draft was sent and nothing yet proves none of it is in COSTAR
     // (sig: the fingerprint that save was made on).
     // canPrint (2.6.2): the RDP helper prints Job Cards (a 2.6.2 helper says so).
-    const state = { rows: [], list: null, filter: "all", query: "", doc: null, row: null, base: null, readAt: 0, draft: emptyDraft(), sent: null,
+    const state = { rows: [], cards: [], list: null, filter: "all", query: "", doc: null, row: null, base: null, readAt: 0, draft: emptyDraft(), sent: null,
         token: 0, listBusy: false, readingToken: 0, closingToken: 0, sheetDoc: null, cameFromList: false, canPrint: false, canClear: false, reviewNext: null };
 
     // ---------- small helpers ----------
@@ -106,16 +106,24 @@
         if (clear) body.clear = true;
         return client.roAsk(body);
     }
+    // How long from one question to the next (counted from when it was asked, so a slow answer doesn't add to
+    // it). Every question is a new connection to the desk PC, so they go where they shorten the wait: COSTAR
+    // takes about 3 s to open a Repair Order, and once it is on the phone only its closing is waited for.
+    function pace(status, age) {
+        if (document.hidden) return 2500;
+        if (age > 30000) return 1500;
+        if (status.snapshot || age > 10000) return 900;
+        if (status.kind === "open") return age < 1300 ? 500 : 220;
+        return status.kind === "list" ? 250 : 400;
+    }
     // Follows a request until it is done or failed. null: the desk PC no longer knows it; undefined:
     // the phone moved on (token) before it finished.
     async function follow(status, onUpdate, token) {
-        const started = Date.now(); let errors = 0;
+        const started = Date.now(); let errors = 0, asked = started;
         while (status && status.status !== "done" && status.status !== "failed") {
-            // 2.6.1: often at first (a Repair Order opens in seconds now), less after.
-            const age = Date.now() - started;
-            await sleep(document.hidden ? 2500 : age > 30000 ? 1500 : age > 10000 ? 900 : 400);
+            await sleep(Math.max(60, pace(status, Date.now() - started) - (Date.now() - asked)));
             if (token != null && token !== state.token) return undefined;
-            let next;
+            let next; asked = Date.now();
             try { next = await client.roStatus(status.id); errors = 0; }
             catch (error) { if (onUpdate) onUpdate(status, error); if (++errors > 60) throw error; continue; }
             if (token != null && token !== state.token) return undefined;
@@ -151,13 +159,28 @@
     }
 
     // ---------- the list ----------
-    function rowMatches(row, words) {
-        const hay = [row.doc, String(row.doc || "").replace(/^0+/, ""), row.name, row.comment, row.po, row.shipVia, row.by, row.status, row.total].map(norm).join(" ");
+    // One card per row, made once and kept while the row stays the same: a search or a new read then only
+    // decides which cards show. Making all of them again at every letter froze the phone.
+    let cards = new Map();
+    function cardOf(row) {
+        const key = JSON.stringify(row);
+        return cards.get(key) || { key, row, hay: "", day: null, value: docValue(row.doc), node: null };
+    }
+    function setRows(rows) {
+        const next = new Map();
+        for (const row of rows) { const card = cardOf(row); next.set(card.key, card); }
+        cards = next; state.rows = rows;
+        state.cards = Array.from(next.values()).sort((a, b) => b.value - a.value);
+    }
+    function rowMatches(card, words) {
+        const row = card.row;
+        const hay = card.hay = card.hay || [row.doc, String(row.doc || "").replace(/^0+/, ""), row.name, row.comment, row.po, row.shipVia, row.by, row.status, row.total].map(norm).join(" ");
         return words.every(w => hay.includes(w));
     }
-    function inFilter(row) {
+    function dayOf(card) { if (card.day === null) card.day = parseDate(card.row.date) || false; return card.day; }
+    function inFilter(card) {
         if (state.filter === "all") return true;
-        const d = parseDate(row.date); if (!d) return false;
+        const d = dayOf(card); if (!d) return false;
         const today = new Date(); today.setHours(0, 0, 0, 0);
         if (state.filter === "today") return d.getTime() === today.getTime();
         return today.getTime() - d.getTime() <= 6 * 86400000 && d.getTime() <= today.getTime();
@@ -169,23 +192,14 @@
         renderList();
     }
     function renderList() {
+        if ($("listView").hidden) return;   // drawn when it is back on screen (route)
         const words = norm(state.query).split(" ").filter(Boolean);
-        const rows = state.rows.filter(r => inFilter(r) && rowMatches(r, words)).sort((a, b) => docValue(b.doc) - docValue(a.doc));
-        const list = $("roList"); list.replaceChildren();
-        for (const r of rows.slice(0, 300)) {
-            const date = parseDate(r.date);
-            const tags = el("span", { class: "ro-tags" });
-            if (r.shipVia) tags.append(el("span", { class: "ro-tag" + (norm(r.shipVia) === "SHOP" ? " is-shop" : ""), text: norm(r.shipVia) }));
-            if (r.po) tags.append(el("span", { class: "ro-tag", text: "PO " + r.po }));
-            if (r.by) tags.append(el("span", { class: "ro-tag is-muted", text: r.by }));
-            if (r.status) tags.append(el("span", { class: "ro-tag is-status", text: r.status }));
-            const button = el("button", { type: "button", class: "ro-row", "data-doc": r.doc, "aria-label": "Repair Order " + r.doc + ", " + (r.name || "no name") },
-                el("span", { class: "ro-row-top" }, el("b", { class: "ro-doc", text: r.doc }), el("span", { class: "ro-date", text: date ? shortDate(date) : (r.date || "") }), el("span", { class: "ro-amount", text: r.total || "" })),
-                el("span", { class: "ro-name", text: r.name || "No name" }),
-                r.comment ? el("span", { class: "ro-comment", text: r.comment }) : null,
-                tags.childElementCount ? tags : null);
-            list.append(el("li", null, button));
-        }
+        const rows = state.cards.filter(c => inFilter(c) && rowMatches(c, words));
+        const nodes = rows.slice(0, 300).map(c => c.node || (c.node = cardNode(c)));
+        if (rows.length > 300) nodes.push(el("li", { class: "ro-more", text: (rows.length - 300) + " more: search to narrow the list." }));
+        // The same cards in the same order: nothing to draw.
+        const list = $("roList"), now = list.children;
+        if (now.length !== nodes.length || nodes.some((n, i) => now[i] !== n)) list.replaceChildren(...nodes);
         // 2.6.11 (Tommy, 2 Nov: "add clear filter ... in case if I leave my pc with something filtered out"):
         // Clear filter shows while a search or Today / This week narrows the list.
         $("clearFilter").hidden = !(words.length || state.filter !== "all");   // "Show all"
@@ -193,7 +207,20 @@
         if (!state.list) { empty.hidden = false; empty.textContent = state.listBusy ? "Reading COSTAR's Work-in-Progress…" : "No list yet. Tap ↻ to read COSTAR's Work-in-Progress."; }
         else if (!rows.length) { empty.hidden = false; empty.textContent = words.length || state.filter !== "all" ? "No Repair Order matches. Show all lists every Repair Order read." : "COSTAR's Work-in-Progress is empty."; }
         else empty.hidden = true;
-        if (rows.length > 300) list.append(el("li", { class: "ro-more", text: (rows.length - 300) + " more: search to narrow the list." }));
+    }
+    function cardNode(card) {
+        const r = card.row, date = dayOf(card);
+        const tags = el("span", { class: "ro-tags" });
+        if (r.shipVia) tags.append(el("span", { class: "ro-tag" + (norm(r.shipVia) === "SHOP" ? " is-shop" : ""), text: norm(r.shipVia) }));
+        if (r.po) tags.append(el("span", { class: "ro-tag", text: "PO " + r.po }));
+        if (r.by) tags.append(el("span", { class: "ro-tag is-muted", text: r.by }));
+        if (r.status) tags.append(el("span", { class: "ro-tag is-status", text: r.status }));
+        const button = el("button", { type: "button", class: "ro-row", "data-doc": r.doc, "aria-label": "Repair Order " + r.doc + ", " + (r.name || "no name") },
+            el("span", { class: "ro-row-top" }, el("b", { class: "ro-doc", text: r.doc }), el("span", { class: "ro-date", text: date ? shortDate(date) : (r.date || "") }), el("span", { class: "ro-amount", text: r.total || "" })),
+            el("span", { class: "ro-name", text: r.name || "No name" }),
+            r.comment ? el("span", { class: "ro-comment", text: r.comment }) : null,
+            tags.childElementCount ? tags : null);
+        return el("li", null, button);
     }
     function renderMeta(extra, kind) {
         const meta = $("listMeta");
@@ -221,13 +248,19 @@
     function applyList(view) {
         if (view && view.helper) { setCanPrint(view.helper.print === true); state.canClear = view.helper.clears === true; }
         state.list = view && view.list ? view.list : state.list;
-        state.rows = state.list && Array.isArray(state.list.rows) ? state.list.rows : [];
+        setRows(state.list && Array.isArray(state.list.rows) ? state.list.rows : []);
         renderList(); renderMeta();
+        // Opened from a link before there was a list: what the list knows about it, now.
+        if (state.doc && !state.row) { state.row = state.rows.find(r => r.doc === state.doc) || null; headerFromRow(); renderKnown(); }
+        // Kept while this tab or the app stays open (like the Repair Orders read), to show at once next time.
+        if (view && view.list) store("session", LIST_KEY, view.list);
     }
     async function loadList(force) {
         if (!client) return;
         let view;
-        try { view = await client.roList(); }
+        // The page asked for the first list while it was still loading (Repair_Orders.html).
+        const first = window.TempeRoFirstList; window.TempeRoFirstList = null;
+        try { view = await (first || client.roList()); }
         catch (error) { renderMeta(/HTTP 404/.test(error.message) ? "The desk PC needs helper 2.6.0 for Repair Orders." : error.message, "error"); offerPair(error); return; }
         applyList(view);
         const age = state.list ? Date.now() - Date.parse(state.list.readUtc) : Infinity;
@@ -275,12 +308,21 @@
         const total = b ? money(b.totalCents) : r ? r.total : "";
         $("detailSub").textContent = [name, total].filter(Boolean).join(" · ");
     }
+    // What the list already says about it, to read while COSTAR opens it.
+    function renderKnown() {
+        const r = state.row, box = $("knownCard"), show = !!r && !state.base;
+        box.hidden = !show; if (!show) return;
+        const date = parseDate(r.date);
+        const facts = [["Comment", r.comment], ["Ship Via", r.shipVia], ["Date", date ? fullDate(date) : r.date], ["PO#", r.po], ["Written by", r.by], ["Total", r.total]].filter(f => f[1]);
+        box.replaceChildren(...facts.map(f => el("p", null, el("span", { text: f[0] }), el("b", { text: f[1] }))));
+        box.hidden = !facts.length;
+    }
     async function openDetail(doc, force) {
         const token = ++state.token;
         if (state.sheetDoc && state.sheetDoc !== doc) closeSheet();
         state.doc = doc; state.row = state.rows.find(r => r.doc === doc) || null; state.base = null; state.draft = emptyDraft(); state.sent = null; state.reviewNext = null;
         $("roForm").hidden = true; $("openCard").hidden = true; hideAlert(); $("readLine").textContent = "";
-        showView("detail"); headerFromRow(); window.scrollTo(0, 0);
+        showView("detail"); headerFromRow(); renderKnown(); window.scrollTo(0, 0);
         // A save still being followed (or never seen to end) for this Repair Order: followed again first.
         const pending = pendingOf(doc), saved = store("local", DRAFT_KEY + doc);
         const cached = store("session", SNAP_KEY + doc);
@@ -373,7 +415,7 @@
         if (result && result.dropped.length) showAlert("Left out of your changes, because the Repair Order changed in COSTAR" + (result.droppedAdds ? " (what a save already put in is not sent again)" : "") + ": " + result.dropped.join("; ") + ". Check the lines and do them again if they're still needed.", [{ label: "OK", run: hideAlert }], "warn");
         else if (result && restoredAt && countChanges() > 0) toast("Your unsaved changes from " + ago(restoredAt) + " are back.");
         $("readLine").textContent = cached ? "As COSTAR showed it " + ago(at) + "." : "Read from COSTAR " + ago(at) + ".";
-        headerFromRow(); renderForm(); showView("detail");
+        headerFromRow(); renderKnown(); renderForm(); showView("detail");
     }
     // A line's fingerprint: what the phone was shown for it (code, words, quantity, price).
     const priceOf = line => norm(line.code) === "F" ? line.list : line.net;
@@ -1202,10 +1244,13 @@
         document.addEventListener("visibilitychange", () => { if (!document.hidden) { checkHealth(); if (!$("listView").hidden) { loadList(false); renderPending(); } } });
     }
     function start() {
+        if (!window.TempeCostarConnection && window.TempeRoStartup) { window.TempeRoStartup.fail("costar-client.js could not be loaded. Check that it is uploaded beside this page, then reload."); return; }
         if (window.TempeRoStartup) window.TempeRoStartup.ready();
         $("listView").hidden = false;
         bind();
         if (!client || !client.isPaired()) { showPairing(window.TempeCostarPairingError); return; }
+        const last = store("session", LIST_KEY);
+        if (last && Array.isArray(last.rows)) { state.list = last; setRows(last.rows); }
         route();
         loadList(false);
         checkHealth(); setInterval(checkHealth, 15000);

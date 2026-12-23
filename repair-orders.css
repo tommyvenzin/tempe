@@ -1442,3 +1442,35 @@ body.ro-page .ro-pending-row:hover {
 body.ro-page .ro-pair-again {
     justify-self: start;
 }
+
+/* Cards off the screen cost nothing until they are scrolled to. */
+body.ro-page .ro-list > li {
+    content-visibility: auto;
+    contain-intrinsic-size: auto 96px;
+}
+
+/* What the list says about a Repair Order while COSTAR opens it. */
+body.ro-page .ro-known {
+    display: grid;
+    gap: 8px;
+    padding: 14px;
+    border: 1px solid var(--ro-line);
+    border-radius: var(--ro-radius);
+    background: var(--ro-card);
+}
+
+body.ro-page .ro-known p {
+    display: grid;
+    grid-template-columns: 92px minmax(0, 1fr);
+    gap: 10px;
+    margin: 0;
+}
+
+body.ro-page .ro-known span {
+    color: var(--ro-muted);
+}
+
+body.ro-page .ro-known b {
+    font-weight: 650;
+    overflow-wrap: anywhere;
+}

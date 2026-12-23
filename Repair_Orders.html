@@ -13,9 +13,15 @@
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
     <meta name="apple-mobile-web-app-title" content="Tempe">
     <title>Repair Orders</title>
+    <!-- First, so the desk PC is asked for its list while the rest of the page is still loading. -->
+    <script src="./costar-client.js?v=20261027-ro4"></script>
+    <script>
+        window.TempeRoFirstList = window.TempeCostarClient && window.TempeCostarClient.isPaired() ? window.TempeCostarClient.roList() : null;
+        if (window.TempeRoFirstList) window.TempeRoFirstList.catch(() => { /* said by repair-orders.js */ });
+    </script>
     <link rel="icon" type="image/png" href="./pinad-icon.png">
     <link rel="stylesheet" href="./allaround.css?v=20261224-falt2">
-    <link rel="stylesheet" href="./repair-orders.css?v=20261124-app1">
+    <link rel="stylesheet" href="./repair-orders.css?v=20261224-fast1">
     <link rel="stylesheet" href="./app/app.css?v=20261224-pinad1">
     <script src="./app/app-shell.js?v=20261224-pinad1"></script>
 </head>
@@ -121,6 +127,8 @@
                     <p id="openText"></p>
                 </div>
             </div>
+            <!-- What the list knows about it, until COSTAR has opened it. -->
+            <div id="knownCard" class="ro-known" hidden></div>
             <div id="detailAlert" class="ro-alert" role="alert" hidden>
                 <p id="detailAlertText"></p>
                 <div class="ro-alert-actions" id="detailAlertActions"></div>
@@ -278,7 +286,6 @@
             reload.addEventListener("click", () => window.location.reload());
         })();
     </script>
-    <script src="./costar-client.js?v=20261027-ro4" defer></script>
-    <script src="./repair-orders.js?v=20261124-app1" defer></script>
+    <script src="./repair-orders.js?v=20261224-fast1" defer></script>
 </body>
 </html>
