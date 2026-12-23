@@ -607,44 +607,115 @@ function parseJinaMarkdownProducts(text) {
     return products;
 }
 
-// What was typed, as Tempe wants it: "225/45R18", "225 45 18" and "2254518" are
-// "2254518", "195R14C" is "19514", anything else that can be an SKU is that SKU
-// in capitals. "" when it is neither.
+// What was typed, as one key per size:
+//   car and 4WD   "225/45R18", "225 45 18", "2254518" → "2254518"; "195R14C" → "19514"
+//   truck         "295/80R22.5", "29580225" → "295/80R22.5"; "11R22.5", "11225" → "11R22.5"
+//   light truck   "7.50R16", "750R16", "75016" → "7.50R16"; "10R20", "1000R20" → "10.00R20"
+//   4WD in inches "31x10.50R15", "33/12.5R15", "3110515" → "31X10.5R15"
+// Anything else that can be an SKU is that SKU in capitals; "" when it is neither.
+// The all-digit forms are for the phone's number pad.
 function normalizeTyreQuery(text) {
-    const typed = String(text || "").trim().toUpperCase();
-    const size =
-        /^(?:LT|P)?(\d{3})[\s\/-]*(\d{2})[\s\/-]*Z?R?F?[\s\/-]*(\d{2})(?:C|LT)?(?:\s+\d{2,3}(?:\/\d{2,3})?\s*[A-Z]{1,2})?$/.exec(typed) ||
-        /^(?:LT|P)?(\d{3})[\s\/-]*Z?R?[\s\/-]*(\d{2})(?:C|LT)?$/.exec(typed);
+    const typed = String(text || "").trim().toUpperCase().replace(/[×*]/g, "X");
+    const size = typed
+        .replace(/\s+\d{1,2}\s*PR$/, "")                              // 16PR
+        .replace(/\s+\d{2,3}(?:\/\d{2,3})?\s*[A-Z]{1,2}\d?$/, "")     // 148/145M
+        .replace(/\s*(?:LT|C|TL|TT)$/, "")
+        .replace(/^(?:LT|P)\s*/, "");
+    let m;
 
-    if (size) return size.slice(1).join("");
+    // Digits only. Strict, because SKUs are often all digits too. A width in
+    // millimetres ends in 5, so 3110515 can only be inches.
+    if ((m = /^(2[7-9]|3\d|4[0-4])(1[0-5]5|[89]5)(1[4-9]|2[0-6])$/.exec(size))) return `${m[1]}X${m[2] / 10}R${m[3]}`;
+    if ((m = /^([234]\d5)([3-9][05])(17|19|22|24)\.?5$/.exec(size))) return `${m[1]}/${m[2]}R${m[3]}.5`;
+    if ((m = /^([89]|1[0-3])(17|19|22|24)\.?5$/.exec(size))) return `${m[1]}R${m[2]}.5`;
+    if ((m = /^([5-9])([0-9][05])([12]\d)$/.exec(size) || /^(1[0-4])(00)(15|20|22|24)$/.exec(size))) return `${m[1]}.${m[2]}R${m[3]}`;
+
+    if ((m = /^(\d{3})[\s\/-]*(\d{2})[\s\/-]*Z?R?F?[\s\/-]*(\d{2})$/.exec(size))) return m.slice(1).join("");
+    if ((m = /^(\d{3})[\s\/-]+(\d{2})[\s\/-]*R?[\s\/-]*(\d{2}\.5)$/.exec(size))) return `${m[1]}/${m[2]}R${m[3]}`;
+
+    if ((m = /^(\d{1,2})[\s\/-]*R?[\s\/-]*(17|19|22|24)\.5$/.exec(size) ||
+             /^([89]|1[0-3])R(17|19|22|24)5$/.exec(size))) return `${+m[1]}R${m[2]}.5`;
+    if ((m = /^(\d{1,2})\.(\d{2})[\s\/-]*R?[\s\/-]*(\d{2})$/.exec(size) ||
+             /^([5-9]|1[0-4])([0-9][05])(?:[\s\/-]*R[\s\/-]*|[\s\/-]+)(\d{2})$/.exec(size) ||
+             /^([89]|1[0-4])()R(\d{2})$/.exec(size))) return `${+m[1]}.${m[2] || "00"}R${m[3]}`;
+
+    if ((m = /^(\d{2}(?:\.\d{1,2})?)\s*[X\/]\s*(\d{1,2}(?:\.\d{1,2})?)[\sRX\/-]+(\d{2}(?:\.5)?)$/.exec(size))) return `${+m[1]}X${+m[2]}R${m[3]}`;
+    if ((m = /^(\d{3})[\s\/-]*Z?R?[\s\/-]*(\d{2}(?:\.5)?)$/.exec(size))) return m[2].includes(".") ? `${m[1]}R${m[2]}` : m[1] + m[2];
     return /^(?=.*\d)[A-Z0-9][A-Z0-9._-]{2,39}$/.test(typed) ? typed : "";
 }
 
-// 7 digits can also be an SKU (2206663): a size has a width ending in 5, a
-// profile in steps of 5 and a real rim. 5 digits are a width and a rim.
-function isTyreSizeKey(key) {
-    const full = /^(\d{3})(\d{2})(\d{2})$/.exec(key);
-    if (full) {
-        const [width, profile, rim] = full.slice(1).map(Number);
-        return width >= 105 && width <= 455 && width % 10 === 5 && profile >= 20 && profile % 5 === 0 && rim >= 10 && rim <= 30;
+// A key's numbers, or null for an SKU. 7 digits can also be an SKU (2206663): a
+// size has a width ending in 5, a profile in steps of 5 and a real rim.
+function tyreSizeParts(key) {
+    let m;
+
+    if ((m = /^(\d{3})(\d{2})(\d{2})$/.exec(key))) {
+        const [width, profile, rim] = m.slice(1).map(Number);
+        const real = width >= 105 && width <= 455 && width % 10 === 5 && profile >= 20 && profile % 5 === 0 && rim >= 10 && rim <= 30;
+        return real ? { width, profile, rim } : null;
+    }
+    if ((m = /^(\d{3})(\d{2})$/.exec(key))) {
+        const [width, rim] = m.slice(1).map(Number);
+        return width >= 105 && width <= 455 && width % 5 === 0 && rim >= 10 && rim <= 30 ? { width, profile: 0, rim } : null;
     }
 
-    const short = /^(\d{3})(\d{2})$/.exec(key);
-    if (!short) return false;
-    const [width, rim] = short.slice(1).map(Number);
-    return width >= 105 && width % 5 === 0 && rim >= 10 && rim <= 30;
+    m = /^(\d{3})\/(\d{2})R(\d{2}\.5)$/.exec(key) || /^(\d{1,2}(?:\.\d{2})?|\d{3})()R(\d{2}(?:\.5)?)$/.exec(key) ||
+        /^(\d{2}(?:\.\d+)?)X(\d{1,2}(?:\.\d+)?)R(\d{2}(?:\.5)?)$/.exec(key);
+    if (!m) return null;
+    const [width, profile, rim] = m.slice(1).map(Number);
+    return rim >= 10 && rim <= 30 ? { width, profile, rim } : null;
+}
+
+function isTyreSizeKey(key) {
+    return !!tyreSizeParts(key);
+}
+
+// Tempe files the same size under more than one spelling: 7.50R16 and 750R16,
+// 31x10.5 and 31x10.50. The first two are asked for one after the other; for
+// the last, every 31-inch tyre on that rim, and keepAskedSize picks.
+function getTempeSearchUrls(query) {
+    const key = normalizeTyreQuery(query);
+    if (!key) return [];
+
+    const parts = tyreSizeParts(key);
+    if (!parts) return [`https://www.tempetyres.com.au/search?q=${encodeURIComponent(key)}`];
+
+    const url = (width, profile) => `https://www.tempetyres.com.au/tyres?TyreWidth=${width}&TyreProfile=${profile}&TyreDiameter=${parts.rim}`;
+    if (/^\d{5}$/.test(key)) return [url(parts.width, "Not%20Specified")];
+    if (key.includes("X")) return [url(parts.width, "")];
+
+    const inches = /^(\d{1,2})\.(\d{2})R/.exec(key);
+    if (inches) {
+        const widths = [`${inches[1]}.${inches[2]}`, inches[1] + inches[2]];
+        if (inches[2] === "00") widths.push(inches[1]);
+        return widths.map((width) => url(width, ""));
+    }
+
+    return [url(parts.width, parts.profile || "")];
 }
 
 function buildTempeTyreSearchUrl(query) {
-    const key = normalizeTyreQuery(query);
-    if (!key) return "";
-    if (!isTyreSizeKey(key)) return `https://www.tempetyres.com.au/search?q=${encodeURIComponent(key)}`;
+    return getTempeSearchUrls(query)[0] || "";
+}
 
-    const width = key.slice(0, 3);
-    const diameter = key.slice(-2);
-    const profile = key.length === 7 ? key.slice(3, 5) : "Not%20Specified";
+// The size at the start of a listed tyre: "31x10.50R15LT 109S", "7.50R16 125/121L",
+// "750R16C", "11R22.5", "295/80R22.5". Null when it can't be read.
+function readListedSize(model) {
+    const m = /^\s*(?:LT|P)?\s*(\d{1,4}(?:\.\d+)?)\s*(?:[X\/]\s*(\d{1,3}(?:\.\d+)?)?)?\s*(?:Z?R\s*F?|-)\s*(\d{2}(?:\.5)?)/i.exec(String(model || ""));
+    if (!m) return null;
+    const width = Number(m[1]);
+    // 750 and 7.50 are one width; so are 1000 and 10.00.
+    return { width: !m[2] && width >= 500 ? width / 100 : width, profile: Number(m[2] || 0), rim: Number(m[3]) };
+}
 
-    return `https://www.tempetyres.com.au/tyres?TyreWidth=${width}&TyreProfile=${profile}&TyreDiameter=${diameter}`;
+function keepAskedSize(products, key) {
+    const asked = tyreSizeParts(key);
+    if (/^\d+$/.test(key) || !asked) return products;
+
+    return products.filter((item) => {
+        const size = readListedSize(item.model);
+        return !size || (size.width === asked.width && size.rim === asked.rim && (!asked.profile || size.profile === asked.profile));
+    });
 }
 
 function getTempeSearchUrlsFromQueries(queries) {
@@ -1020,11 +1091,11 @@ function noteTempeCaptcha() {
 
 // An SKU search lists wheels too, and can open the tyre's own page straight away.
 function readSkuSearch(result) {
-    const listed = parseTempetyresHtmlProducts(result.text).filter((item) => /\d{3}\S*R\d{2}/i.test(item.model));
+    const listed = parseTempetyresHtmlProducts(result.text).filter((item) => readListedSize(item.model));
     if (listed.length) return listed;
 
     const doc = new DOMParser().parseFromString(result.text, "text/html");
-    const title = /^(.+?)\s+((?:LT|P)?\d{3}\S*R\d{2}\S*(?:\s+\d{2,3}(?:\/\d{2,3})?[A-Z]{1,2}\b)?)\s*(.*?)\s*\|\s*Tyres\s*\|/i.exec(doc.title);
+    const title = /^(.+?)\s+((?:LT|P)?\d[\d.x\/]*Z?R\d{2}\S*(?:\s+\d{2,3}(?:\/\d{2,3})?[A-Z]{1,2}\b)?)\s*(.*?)\s*\|\s*Tyres\s*\|/i.exec(doc.title);
     const analytics = extractProductAnalytics(result.text);
     if (!title || !analytics.sku) return [];
 
@@ -1044,11 +1115,24 @@ function loadListing(size) {
     if (fAltListingLoads.has(size)) return fAltListingLoads.get(size);
 
     const load = (async () => {
-        const result = await fetchTextWithFallback(buildTempeTyreSearchUrl(size));
-        const htmlProducts = isTyreSizeKey(size) ? parseTempetyresHtmlProducts(result.text) : readSkuSearch(result);
-        const products = htmlProducts.length
-            ? htmlProducts
-            : parseJinaMarkdownProducts(result.text);
+        const products = [];
+        let failure = null, answered = false;
+
+        // One after the other, and a spelling that fails doesn't lose the other's tyres.
+        for (const url of getTempeSearchUrls(size)) {
+            try {
+                const result = await fetchTextWithFallback(url);
+                const htmlProducts = isTyreSizeKey(size) ? parseTempetyresHtmlProducts(result.text) : readSkuSearch(result);
+                const found = htmlProducts.length ? htmlProducts : parseJinaMarkdownProducts(result.text);
+                const known = new Set(products.map((item) => item.link));
+                products.push(...keepAskedSize(found, size).filter((item) => item.link === "#" || !known.has(item.link)));
+                answered = true;
+            } catch (error) {
+                failure = failure || error;
+            }
+        }
+
+        if (!answered) throw failure;
 
         if (products.length) {
             getFAltCache().listings[size] = {
@@ -1236,13 +1320,13 @@ function handleSizeTyping(event) {
     const sizes = String(input.value || "")
         .split("\n")
         .map(normalizeTyreQuery)
-        .filter((size) => isTyreSizeKey(size) && (size.length === 7 || shortSizesAllowed));
+        .filter((size) => isTyreSizeKey(size) && (!/^\d{5}$/.test(size) || shortSizesAllowed));
 
     if (!sizes.length) return;
 
-    // A 5-digit width+rim search is also the start of a 7-digit size, so
-    // only fetch it once typing has paused.
-    const delay = sizes.some((size) => size.length === 5) ? 700 : 120;
+    // Only seven typed digits are surely complete: 22518 and 295/80R22 can still
+    // grow, so those are fetched once typing has paused.
+    const delay = String(input.value).split("\n").every((line) => /^\d{7}$/.test(line.trim())) ? 120 : 700;
 
     fAltPrefetchTimers.set(input, window.setTimeout(() => {
         sizes.forEach(prefetchTyreSize);
@@ -1459,7 +1543,7 @@ async function Tinder() {
 // Front and rear need a full size, width to rim.
 function tinderSizeKey(text) {
     const key = normalizeTyreQuery(text);
-    return key.length === 7 && isTyreSizeKey(key) ? key : "";
+    return isTyreSizeKey(key) && !/^\d{5}$/.test(key) ? key : "";
 }
 
 function queueTinderRender() {
