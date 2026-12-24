@@ -53,7 +53,7 @@
                     throw error;
                 }
                 // A job or Repair Order request this PC doesn't know (any more): null, not an error.
-                if (response.status === 404 && (path.startsWith("/jobs/") || path.startsWith("/ro/requests/"))) return null;
+                if (response.status === 404 && (path.startsWith("/jobs/") || path.startsWith("/ro/requests/") || path === "/ro/wait")) return null;
                 if (response.status === 401) { const unpaired = new Error("Pair this phone with the PC helper again."); unpaired.status = 401; throw unpaired; }
                 if (!response.ok) {
                     // The helper says why it refused (e.g. a website it is not paired with, or Tempe failing).
@@ -84,6 +84,9 @@
             roList: () => request("/ro/list"),
             roAsk: ask => request("/ro/requests", "POST", ask),
             roStatus: id => request("/ro/requests/" + encodeURIComponent(id)),
+            // 2.9.31: the same, answered by the PC when it changes (or after 5 s) instead of asked over and over.
+            // status: what the phone knows. Only a desk that says it can wait (helper.waits, roWaits) knows this route.
+            roWait: status => request("/ro/wait", "POST", { id: status.id, version: status.version, waiting: status.waiting || "", waitMs: 5000 }),
             async fetchTyres(target) {
                 const url = new URL(target);
                 if (url.protocol !== "https:" || !["tempetyres.com.au", "www.tempetyres.com.au"].includes(url.hostname) ||

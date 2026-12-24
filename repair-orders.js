@@ -27,7 +27,7 @@
     // (sig: the fingerprint that save was made on).
     // canPrint (2.6.2): the RDP helper prints Job Cards (a 2.6.2 helper says so).
     const state = { rows: [], cards: [], list: null, filter: "all", query: "", doc: null, row: null, base: null, readAt: 0, draft: emptyDraft(), sent: null,
-        token: 0, listBusy: false, readingToken: 0, closingToken: 0, sheetDoc: null, cameFromList: false, canPrint: false, canClear: false, reviewNext: null };
+        token: 0, listBusy: false, readingToken: 0, closingToken: 0, sheetDoc: null, cameFromList: false, canPrint: false, canClear: false, canWait: false, reviewNext: null };
 
     // ---------- small helpers ----------
     const norm = v => String(v ?? "").replace(/\s+/g, " ").trim().toUpperCase();
@@ -119,13 +119,21 @@
     // Follows a request until it is done or failed. null: the desk PC no longer knows it; undefined:
     // the phone moved on (token) before it finished.
     async function follow(status, onUpdate, token) {
-        const started = Date.now(); let errors = 0, asked = started;
+        const started = Date.now(); let errors = 0, asked = started, soon = false;
         while (status && status.status !== "done" && status.status !== "failed") {
-            await sleep(Math.max(60, pace(status, Date.now() - started) - (Date.now() - asked)));
+            // 2.9.31: a desk that can wait answers the moment something changes. One that answered straight away
+            // with nothing new (too many phones waiting), or couldn't be reached, is asked at the usual pace.
+            const wait = state.canWait && !document.hidden;
+            if (!wait || soon) await sleep(Math.max(60, pace(status, Date.now() - started) - (Date.now() - asked)));
             if (token != null && token !== state.token) return undefined;
             let next; asked = Date.now();
-            try { next = await client.roStatus(status.id); errors = 0; }
-            catch (error) { if (onUpdate) onUpdate(status, error); if (++errors > 60) throw error; continue; }
+            try {
+                next = wait ? await client.roWait(status) : await client.roStatus(status.id);
+                // The desk was replaced by one that doesn't know the waiting: asked the plain way before "lost".
+                if (wait && next === null) next = await client.roStatus(status.id);
+                errors = 0; soon = !!next && next.version === status.version && Date.now() - asked < 1000;
+            }
+            catch (error) { soon = true; if (onUpdate) onUpdate(status, error); if (++errors > 60) throw error; continue; }
             if (token != null && token !== state.token) return undefined;
             if (next === null) return null;
             status = next;
@@ -147,7 +155,7 @@
         if (!client || document.hidden) return;
         try {
             const h = await client.health();
-            setCanPrint(h.roPrint === true);
+            setCanPrint(h.roPrint === true); state.canWait = h.roWaits === true;
             if (h.ro !== true) setHelper("off", "The desk PC needs helper 2.6.0 for Repair Orders: click the yellow update line on the desk PC.");
             else if (!h.receiving) setHelper("off", "The desk PC has stopped receiving.");
             else if (!h.roConnected) setHelper("off", "The RDP helper on the COSTAR PC isn't running (or not in touch).");
@@ -246,7 +254,7 @@
             (state.canClear ? "" : " Clear it at the PC (Clear, then Search), or update the desk PC and the RDP helper to 2.6.11 to clear it from here.");
     }
     function applyList(view) {
-        if (view && view.helper) { setCanPrint(view.helper.print === true); state.canClear = view.helper.clears === true; }
+        if (view && view.helper) { setCanPrint(view.helper.print === true); state.canClear = view.helper.clears === true; state.canWait = view.helper.waits === true; }
         state.list = view && view.list ? view.list : state.list;
         setRows(state.list && Array.isArray(state.list.rows) ? state.list.rows : []);
         renderList(); renderMeta();

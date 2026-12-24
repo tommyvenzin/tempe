@@ -14,7 +14,7 @@
     <meta name="apple-mobile-web-app-title" content="Tempe">
     <title>Repair Orders</title>
     <!-- First, so the desk PC is asked for its list while the rest of the page is still loading. -->
-    <script src="./costar-client.js?v=20261027-ro4"></script>
+    <script src="./costar-client.js?v=20261224-wait1"></script>
     <script>
         window.TempeRoFirstList = window.TempeCostarClient && window.TempeCostarClient.isPaired() ? window.TempeCostarClient.roList() : null;
         if (window.TempeRoFirstList) window.TempeRoFirstList.catch(() => { /* said by repair-orders.js */ });
@@ -286,6 +286,6 @@
             reload.addEventListener("click", () => window.location.reload());
         })();
     </script>
-    <script src="./repair-orders.js?v=20261224-fast1" defer></script>
+    <script src="./repair-orders.js?v=20261224-wait1" defer></script>
 </body>
 </html>
