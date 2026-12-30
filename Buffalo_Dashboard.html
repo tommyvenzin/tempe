@@ -4,7 +4,7 @@
 <meta name="referrer" content="no-referrer"><meta name="robots" content="noindex,nofollow,noarchive">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-DZjoe2ycBaePi5gsbecFLaxJnN4I8w7B/qUSdsWuTJc='; style-src 'unsafe-inline'; img-src data:; connect-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-c3A9v+KTyPHG6AjQmmzBSenyHPMt7KKFLHk/bZtLaTQ='; style-src 'unsafe-inline'; img-src data:; connect-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'">
 <meta name="buffalo-view" content="stats">
 <title>PINAD · Performance</title>
 <style>
@@ -160,8 +160,8 @@ const byTime=(a,b)=>a.ms-b.ms, filled=x=>x.outcome==='filled', complete=x=>['tot
 const req=D.requests.map(x=>prepare(x)).filter(x=>!x.noFillLink).sort(byTime), saves=D.saves.map(x=>prepare(x)), confirmations=D.confirmed.map(x=>prepare(x)), events=D.events.map(x=>prepare(x)).sort(byTime), uploads=D.uploads.map(x=>prepare(x,x.uploaded||x.created)).sort(byTime);
 const stats=D.view==='stats',eventCount=fn=>events.reduce((n,x)=>n+(fn(x)?x.count??1:0),0);
 const latestReceipt=uploads.filter(x=>x.uploaded).at(-1)?.uploaded, endDay=req.at(-1)?.day||events.at(-1)?.day||uploads.at(-1)?.day||prepare({at:D.generated}).day;
-const labels={filled:'Filled',partial:'Partial',refused:'Refused',error:'Error',no_result:'No result',unknown:'Unknown'};
-const colors={filled:'#078264',partial:'#d59136',refused:'#bf6239',error:'#ba3a2c',no_result:'#8599ae',unknown:'#63758b'};
+const labels={filled:'Filled',partial:'Partial',refused:'Refused',held:'Held',error:'Error',no_result:'No result',unknown:'Unknown'};
+const colors={filled:'#078264',partial:'#d59136',refused:'#bf6239',held:'#6659ac',error:'#ba3a2c',no_result:'#8599ae',unknown:'#63758b'};
 const segs=[['reader','Reader round trip','#75e5be'],['handoff','Handoff','#f3b870'],['fill','Form fill','#76adff']];
 const uniq=xs=>[...new Set(xs)], size=xs=>new Set(xs).size, count=(rows,fn)=>rows.filter(fn).length;
 const option=(value,name)=>`<option value="${esc(value)}">${esc(name)}</option>`;
